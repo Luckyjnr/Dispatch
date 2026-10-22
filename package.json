@@ -22,7 +22,7 @@
     "db:logs": "docker compose logs -f postgres",
     "db:check": "tsx src/scripts/check-db.ts",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

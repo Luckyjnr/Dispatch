@@ -4,6 +4,9 @@ import { config } from './src/config/env.js';
 export default defineConfig({
   test: {
     environment: 'node',
+    globalSetup: ['./tests/global-setup.ts'],
+    setupFiles: ['./tests/setup.ts'],
+    fileParallelism: false,
     include: ['tests/**/*.test.ts'],
     env: {
       NODE_ENV: 'test',

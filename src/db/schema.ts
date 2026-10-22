@@ -1,2 +1,170 @@
-// Database tables will be defined here in a later task.
-export {};
+import { sql } from 'drizzle-orm';
+import {
+  bigint,
+  check,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+export const refundStatus = pgEnum('refund_status', [
+  'requested',
+  'pending_approval',
+  'approved',
+  'processing',
+  'succeeded',
+  'failed',
+  'rejected',
+]);
+export const complaintStatus = pgEnum('complaint_status', [
+  'new',
+  'processing',
+  'resolved',
+  'needs_human',
+]);
+export const actor = pgEnum('actor', ['agent', 'human', 'system']);
+
+const createdAt = () =>
+  timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+
+export const customers = pgTable(
+  'customers',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    email: text('email').notNull(),
+    name: text('name'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'customers_pkey', columns: [table.id] }),
+    unique('customers_email_unique').on(table.email),
+  ],
+);
+
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    orderNumber: text('order_number').notNull(),
+    customerId: uuid('customer_id').notNull(),
+    currency: text('currency').notNull().default('usd'),
+    amountTotal: integer('amount_total').notNull(),
+    amountRefunded: integer('amount_refunded').notNull().default(0),
+    stripePaymentIntentId: text('stripe_payment_intent_id'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'orders_pkey', columns: [table.id] }),
+    unique('orders_order_number_unique').on(table.orderNumber),
+    unique('orders_stripe_payment_intent_id_unique').on(
+      table.stripePaymentIntentId,
+    ),
+    foreignKey({
+      name: 'orders_customer_id_fkey',
+      columns: [table.customerId],
+      foreignColumns: [customers.id],
+    }),
+    check('orders_amount_total_positive', sql`${table.amountTotal} > 0`),
+    check(
+      'orders_amount_refunded_bounds',
+      sql`${table.amountRefunded} >= 0 AND ${table.amountRefunded} <= ${table.amountTotal}`,
+    ),
+  ],
+);
+
+export const complaints = pgTable(
+  'complaints',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    customerId: uuid('customer_id').notNull(),
+    // Untrusted text from the complaint, deliberately not a foreign key.
+    orderNumberMentioned: text('order_number_mentioned'),
+    body: text('body').notNull(),
+    status: complaintStatus('status').notNull().default('new'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'complaints_pkey', columns: [table.id] }),
+    foreignKey({
+      name: 'complaints_customer_id_fkey',
+      columns: [table.customerId],
+      foreignColumns: [customers.id],
+    }),
+  ],
+);
+
+export const refunds = pgTable(
+  'refunds',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    orderId: uuid('order_id').notNull(),
+    complaintId: uuid('complaint_id'),
+    amount: integer('amount').notNull(),
+    currency: text('currency').notNull(),
+    reason: text('reason').notNull(),
+    status: refundStatus('status').notNull().default('requested'),
+    decidedBy: actor('decided_by').notNull(),
+    approvedBy: text('approved_by'),
+    approvedAt: timestamp('approved_at', { withTimezone: true }),
+    idempotencyKey: text('idempotency_key').notNull(),
+    stripeRefundId: text('stripe_refund_id'),
+    failureReason: text('failure_reason'),
+    createdAt: createdAt(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'refunds_pkey', columns: [table.id] }),
+    foreignKey({
+      name: 'refunds_order_id_fkey',
+      columns: [table.orderId],
+      foreignColumns: [orders.id],
+    }),
+    foreignKey({
+      name: 'refunds_complaint_id_fkey',
+      columns: [table.complaintId],
+      foreignColumns: [complaints.id],
+    }),
+    unique('refunds_idempotency_key_unique').on(table.idempotencyKey),
+    unique('refunds_stripe_refund_id_unique').on(table.stripeRefundId),
+    check('refunds_amount_positive', sql`${table.amount} > 0`),
+    uniqueIndex('refunds_one_live_per_order')
+      .on(table.orderId)
+      .where(sql`${table.status} NOT IN ('failed', 'rejected')`),
+    index('refunds_status_idx').on(table.status),
+  ],
+);
+
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: bigint('id', { mode: 'bigint' })
+      .generatedAlwaysAsIdentity({ name: 'audit_log_id_seq' })
+      .notNull(),
+    entityType: text('entity_type').notNull(),
+    entityId: text('entity_id').notNull(),
+    action: text('action').notNull(),
+    actor: actor('actor').notNull(),
+    data: jsonb('data')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'audit_log_pkey', columns: [table.id] }),
+    index('audit_log_entity_type_entity_id_idx').on(
+      table.entityType,
+      table.entityId,
+    ),
+  ],
+);
