@@ -8,10 +8,8 @@ try {
     migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)),
   });
   logger.info('Database migrations completed');
-} catch {
-  logger.error(
-    'Database migration failed; check database availability and migration SQL',
-  );
+} catch (err) {
+  logger.error({ err }, 'Database migration failed');
   process.exitCode = 1;
 } finally {
   await closeDb();

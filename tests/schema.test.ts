@@ -96,3 +96,29 @@ test('rejects duplicate idempotency keys across different orders', async () => {
     'refunds_idempotency_key_unique',
   );
 });
+
+test('updates updated_at when a refund status changes', async () => {
+  const orderId = await createOrder();
+  // A fixed earlier timestamp avoids sleeps and clock-resolution races.
+  const initialTimestamp = new Date('2000-01-01T00:00:00.000Z');
+  const refundId = randomUUID();
+  await testDb.insert(refunds).values({
+    ...refundValues(orderId),
+    id: refundId,
+    updatedAt: initialTimestamp,
+  });
+
+  await testDb
+    .update(refunds)
+    .set({ status: 'processing' })
+    .where(eq(refunds.id, refundId));
+
+  const [updated] = await testDb
+    .select({ status: refunds.status, updatedAt: refunds.updatedAt })
+    .from(refunds)
+    .where(eq(refunds.id, refundId));
+  expect(updated?.status).toBe('processing');
+  expect(updated?.updatedAt.getTime()).toBeGreaterThan(
+    initialTimestamp.getTime(),
+  );
+});
