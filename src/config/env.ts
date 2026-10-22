@@ -5,12 +5,7 @@ import { z } from 'zod';
 // Deployment environments may provide variables directly without an .env file.
 if (existsSync('.env')) loadEnvFile('.env');
 
-const databaseUrl = z
-  .url()
-  .refine(
-    (value) => ['postgres:', 'postgresql:'].includes(new URL(value).protocol),
-    'Must be a PostgreSQL connection URL',
-  );
+const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   LOG_LEVEL: z.enum([

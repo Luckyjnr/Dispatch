@@ -10,9 +10,8 @@ export const pool = new pg.Pool({
   connectionTimeoutMillis: 5_000,
 });
 
-pool.on('error', () => {
-  logger.error('Unexpected idle PostgreSQL connection error');
-  process.exitCode = 1;
+pool.on('error', (err) => {
+  logger.error({ err }, 'Unexpected idle PostgreSQL connection error');
 });
 
 export const db = drizzle(pool, { schema });
