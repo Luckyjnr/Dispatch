@@ -9,6 +9,7 @@ export const logger = pino({
     'DATABASE_URL',
     'TEST_DATABASE_URL',
     'POSTGRES_PASSWORD',
+    'STRIPE_SECRET_KEY',
   ],
   ...(config.NODE_ENV === 'development'
     ? { transport: { target: 'pino-pretty', options: { colorize: true } } }

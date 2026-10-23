@@ -23,12 +23,15 @@
     "db:check": "tsx src/scripts/check-db.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
-    "db:seed": "tsx src/db/seed.ts"
+    "db:seed": "tsx src/db/seed.ts",
+    "stripe:sync": "tsx src/scripts/stripe-sync.ts",
+    "db:reset": "pnpm db:seed && pnpm stripe:sync"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
+    "stripe": "^23.0.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

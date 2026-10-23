@@ -22,6 +22,7 @@ const schema = z.object({
   POSTGRES_DB: z.string().min(1),
   DATABASE_URL: databaseUrl,
   TEST_DATABASE_URL: databaseUrl,
+  STRIPE_SECRET_KEY: z.string().startsWith('sk_test_'),
 });
 
 const result = schema.safeParse(process.env);
