@@ -3,7 +3,8 @@ import { config } from '../config/env.js';
 import { closeDb, db } from '../db/client.js';
 import { auditLog, orders, refunds } from '../db/schema.js';
 import { RefundError } from '../refunds/errors.js';
-import { requestRefund } from '../refunds/service.js';
+import { stripeGateway } from '../refunds/stripe-gateway.js';
+import { executeRefund, requestRefund } from '../refunds/service.js';
 
 function dollars(cents: number): string {
   const digits = String(cents).padStart(3, '0');
@@ -74,8 +75,9 @@ async function demo(): Promise<void> {
   console.log(`Order: ${order.orderNumber}`);
   console.log(`Amount paid: ${dollars(order.amountTotal)}`);
   console.log(`Refunded so far: ${dollars(order.amountRefunded)}`);
+  console.log('');
   console.log(
-    `Firing ${String(count)} refund requests for ${dollars(amount)} at the same moment...`,
+    `Firing ${String(count)} refund ${count === 1 ? 'request' : 'requests'} for ${dollars(amount)} at the same moment...`,
   );
 
   const results = await Promise.allSettled(
@@ -100,9 +102,24 @@ async function demo(): Promise<void> {
       );
     }
   }
+  console.log('');
   console.log(
     `Result: ${String(succeeded)} succeeded, ${String(count - succeeded)} refused`,
   );
+
+  console.log('');
+  const approved = results.find(
+    (result) =>
+      result.status === 'fulfilled' && result.value.status === 'approved',
+  );
+  if (approved?.status === 'fulfilled') {
+    const paid = await executeRefund(approved.value.id, stripeGateway);
+    if (paid)
+      console.log(
+        `Paid out through Stripe: ${paid.status} ${paid.stripeRefundId ?? 'not available'}`,
+      );
+  }
+  console.log('');
 
   const [updated] = await db
     .select()

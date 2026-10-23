@@ -1,4 +1,5 @@
 export type RefundErrorCode =
+  | 'INVALID_STATUS'
   | 'ORDER_NOT_FOUND'
   | 'NO_PAYMENT'
   | 'INVALID_AMOUNT'
@@ -6,6 +7,8 @@ export type RefundErrorCode =
   | 'ALREADY_REFUNDED';
 
 const messages: Record<RefundErrorCode, string> = {
+  INVALID_STATUS:
+    'The refund is not in the required status. Check its current status before trying this action.',
   ORDER_NOT_FOUND:
     'The order was not found. Check the order identifier before requesting a refund.',
   NO_PAYMENT:

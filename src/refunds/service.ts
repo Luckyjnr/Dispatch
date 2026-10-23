@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, notInArray, sql } from 'drizzle-orm';
+import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { db } from '../db/client.js';
 import { auditLog, orders, refunds } from '../db/schema.js';
+import { logger } from '../lib/logger.js';
+import { RefundDeclinedError, type RefundGateway } from './gateway.js';
 import { RefundError } from './errors.js';
 
 function isLiveRefundConflict(error: unknown): boolean {
@@ -106,4 +108,282 @@ export async function requestRefund(input: {
     if (isLiveRefundConflict(err)) throw new RefundError('ALREADY_REFUNDED');
     throw err;
   }
+}
+
+type Refund = typeof refunds.$inferSelect;
+type Transition = {
+  from: Refund['status'];
+  to: Refund['status'];
+  action: string;
+  actor: 'human' | 'system';
+  approvedBy?: string;
+  stripeRefundId?: string;
+  failureReason?: string;
+  strict?: boolean;
+  data?: Record<string, unknown>;
+};
+
+async function currentRefund(refundId: string): Promise<Refund | undefined> {
+  const [refund] = await db
+    .select()
+    .from(refunds)
+    .where(eq(refunds.id, refundId));
+  return refund;
+}
+
+// Lock orders before refunds, matching requestRefund's lock order. Recheck the
+// source status under the lock so concurrent outcomes cannot release twice.
+async function transitionRefund(
+  refundId: string,
+  change: Transition,
+): Promise<Refund> {
+  const initial = await currentRefund(refundId);
+  if (!initial) throw new RefundError('INVALID_STATUS');
+  return db.transaction(async (tx) => {
+    await tx
+      .select({ id: orders.id })
+      .from(orders)
+      .where(eq(orders.id, initial.orderId))
+      .for('update');
+    const [refund] = await tx
+      .select()
+      .from(refunds)
+      .where(eq(refunds.id, refundId))
+      .for('update');
+    if (!refund) throw new RefundError('INVALID_STATUS');
+    if (refund.status !== change.from) {
+      if (change.strict) throw new RefundError('INVALID_STATUS');
+      return refund;
+    }
+    const [updated] = await tx
+      .update(refunds)
+      .set({
+        status: change.to,
+        updatedAt: sql`now()`,
+        ...(change.approvedBy !== undefined
+          ? { approvedBy: change.approvedBy, approvedAt: sql`now()` }
+          : {}),
+        ...(change.stripeRefundId !== undefined
+          ? { stripeRefundId: change.stripeRefundId }
+          : {}),
+        ...(change.failureReason !== undefined
+          ? { failureReason: change.failureReason }
+          : {}),
+      })
+      .where(eq(refunds.id, refundId))
+      .returning();
+    if (!updated) throw new Error('The updated refund row was not returned');
+    if (change.to === 'failed' || change.to === 'rejected') {
+      await tx
+        .update(orders)
+        .set({
+          amountRefunded: sql`${orders.amountRefunded} - ${refund.amount}`,
+        })
+        .where(eq(orders.id, refund.orderId));
+    }
+    await tx.insert(auditLog).values({
+      entityType: 'refund',
+      entityId: refund.id,
+      action: change.action,
+      actor: change.actor,
+      data: { status: change.to, amount: refund.amount, ...change.data },
+    });
+    return updated;
+  });
+}
+
+export async function approveRefund(
+  refundId: string,
+  approvedBy: string,
+): Promise<Refund> {
+  return transitionRefund(refundId, {
+    from: 'pending_approval',
+    to: 'approved',
+    action: 'refund.approved',
+    actor: 'human',
+    approvedBy,
+    strict: true,
+    data: { approved_by: approvedBy },
+  });
+}
+
+export async function rejectRefund(
+  refundId: string,
+  rejectedBy: string,
+): Promise<Refund> {
+  return transitionRefund(refundId, {
+    from: 'pending_approval',
+    to: 'rejected',
+    action: 'refund.rejected',
+    actor: 'human',
+    strict: true,
+    data: { rejected_by: rejectedBy },
+  });
+}
+
+function safeOutcomeError(error: unknown): { message: string } {
+  let message =
+    error instanceof Error ? error.message : 'Unknown payment provider error';
+  for (const secret of [
+    config.STRIPE_SECRET_KEY,
+    config.DATABASE_URL,
+    config.TEST_DATABASE_URL,
+    config.POSTGRES_PASSWORD,
+  ]) {
+    message = message.replaceAll(secret, '[Redacted]');
+  }
+  return {
+    message: message.replace(
+      /sk_(?:test|live)_[A-Za-z0-9_*….-]+/g,
+      '[Redacted]',
+    ),
+  };
+}
+
+async function unknownOutcome(
+  refundId: string,
+  error: unknown,
+): Promise<Refund> {
+  const err = safeOutcomeError(error);
+  logger.error(
+    { err, refundId },
+    'Refund outcome is unknown; funds remain reserved',
+  );
+  return transitionRefund(refundId, {
+    from: 'processing',
+    to: 'processing',
+    action: 'refund.outcome_unknown',
+    actor: 'system',
+    data: { reason: err.message },
+  });
+}
+
+async function applyOutcome(
+  refundId: string,
+  result: Awaited<ReturnType<RefundGateway['createRefund']>>,
+): Promise<Refund> {
+  if (result.status === 'pending')
+    return unknownOutcome(
+      refundId,
+      new Error('The payment provider reports a pending refund.'),
+    );
+  return transitionRefund(refundId, {
+    from: 'processing',
+    to: result.status,
+    action: `refund.${result.status}`,
+    actor: 'system',
+    stripeRefundId: result.id,
+    ...(result.status === 'failed'
+      ? {
+          failureReason:
+            'The payment provider reported that the refund failed.',
+        }
+      : {}),
+  });
+}
+
+async function createAtGateway(
+  refund: Refund,
+  gateway: RefundGateway,
+): Promise<Refund> {
+  const [order] = await db
+    .select()
+    .from(orders)
+    .where(eq(orders.id, refund.orderId));
+  if (!order?.stripePaymentIntentId) throw new RefundError('NO_PAYMENT');
+  let result: Awaited<ReturnType<RefundGateway['createRefund']>>;
+  // Only catch gateway errors here. A database failure after a payout must be
+  // rethrown, leaving processing for reconciliation, never releasing the funds.
+  try {
+    result = await gateway.createRefund({
+      paymentIntentId: order.stripePaymentIntentId,
+      amount: refund.amount,
+      refundId: refund.id,
+      orderNumber: order.orderNumber,
+      idempotencyKey: refund.idempotencyKey,
+    });
+  } catch (err) {
+    if (err instanceof RefundDeclinedError) {
+      return transitionRefund(refund.id, {
+        from: 'processing',
+        to: 'failed',
+        action: 'refund.failed',
+        actor: 'system',
+        failureReason: safeOutcomeError(err).message,
+      });
+    }
+    return unknownOutcome(refund.id, err);
+  }
+  return applyOutcome(refund.id, result);
+}
+
+export async function executeRefund(
+  refundId: string,
+  gateway: RefundGateway,
+): Promise<Refund | undefined> {
+  const claimed = await db.transaction(async (tx) => {
+    const [refund] = await tx
+      .update(refunds)
+      .set({ status: 'processing', updatedAt: sql`now()` })
+      .where(and(eq(refunds.id, refundId), eq(refunds.status, 'approved')))
+      .returning();
+    if (!refund) return undefined;
+    await tx
+      .insert(auditLog)
+      .values({
+        entityType: 'refund',
+        entityId: refund.id,
+        action: 'refund.processing',
+        actor: 'system',
+        data: { status: 'processing' },
+      });
+    return refund;
+  });
+  if (!claimed) return currentRefund(refundId);
+  return createAtGateway(claimed, gateway);
+}
+
+export async function reconcileProcessingRefunds(
+  gateway: RefundGateway,
+  { olderThanMs = 120_000 }: { olderThanMs?: number } = {},
+): Promise<{ succeeded: number; failed: number; stillProcessing: number }> {
+  if (!Number.isFinite(olderThanMs) || olderThanMs < 0)
+    throw new Error('olderThanMs must be a nonnegative finite number');
+  const candidates = await db
+    .select()
+    .from(refunds)
+    .where(
+      and(
+        eq(refunds.status, 'processing'),
+        lt(refunds.updatedAt, new Date(Date.now() - olderThanMs)),
+      ),
+    );
+  const counts = { succeeded: 0, failed: 0, stillProcessing: 0 };
+  for (const candidate of candidates) {
+    const latest = await currentRefund(candidate.id);
+    if (!latest || latest.status !== 'processing') continue;
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, latest.orderId));
+    if (!order?.stripePaymentIntentId) throw new RefundError('NO_PAYMENT');
+    let found: Awaited<ReturnType<RefundGateway['findRefund']>>;
+    try {
+      found = await gateway.findRefund(order.stripePaymentIntentId, latest.id);
+    } catch (err) {
+      await unknownOutcome(latest.id, err);
+      counts.stillProcessing += 1;
+      continue;
+    }
+    const result =
+      found === null
+        ? await createAtGateway(latest, gateway)
+        : found.status === 'pending'
+          ? latest
+          : await applyOutcome(latest.id, found);
+    if (result.status === 'succeeded') counts.succeeded += 1;
+    else if (result.status === 'failed') counts.failed += 1;
+    else counts.stillProcessing += 1;
+  }
+  return counts;
 }

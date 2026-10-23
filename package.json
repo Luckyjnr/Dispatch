@@ -26,7 +26,8 @@
     "db:seed": "tsx src/db/seed.ts",
     "stripe:sync": "tsx src/scripts/stripe-sync.ts",
     "db:reset": "pnpm db:seed && pnpm stripe:sync",
-    "demo:race": "tsx src/scripts/demo-race.ts"
+    "demo:race": "tsx src/scripts/demo-race.ts",
+    "refunds:sweep": "tsx src/scripts/refunds-sweep.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
