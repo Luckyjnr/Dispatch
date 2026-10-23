@@ -25,7 +25,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "stripe:sync": "tsx src/scripts/stripe-sync.ts",
-    "db:reset": "pnpm db:seed && pnpm stripe:sync"
+    "db:reset": "pnpm db:seed && pnpm stripe:sync",
+    "demo:race": "tsx src/scripts/demo-race.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
