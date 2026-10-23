@@ -1,5 +1,5 @@
 import { asc, eq } from 'drizzle-orm';
-import type Stripe from 'stripe';
+import Stripe from 'stripe';
 import { config } from '../config/env.js';
 import { closeDb, db } from '../db/client.js';
 import { orders, refunds } from '../db/schema.js';
@@ -8,8 +8,22 @@ import { stripe } from '../lib/stripe.js';
 
 // Stripe authentication errors can echo the supplied key. Keep useful messages,
 // but do not serialize raw SDK errors, headers, requests, or nested properties.
-function safeError(error: unknown): { message: string } {
+function safeError(error: unknown): {
+  message: string;
+  type?: string;
+  code?: string | undefined;
+  statusCode?: number | undefined;
+  requestId?: string | undefined;
+} {
   return {
+    ...(error instanceof Stripe.errors.StripeError
+      ? {
+          type: error.type,
+          code: error.code,
+          statusCode: error.statusCode,
+          requestId: error.requestId,
+        }
+      : {}),
     message:
       error instanceof Error
         ? error.message
@@ -26,23 +40,23 @@ try {
     .select()
     .from(orders)
     .orderBy(asc(orders.orderNumber));
+  const paymentsByOrder = new Map<string, Stripe.PaymentIntent>();
+  // The SDK's async iterator follows every page; Search is intentionally unused.
+  for await (const payment of stripe.paymentIntents.list({ limit: 100 })) {
+    const orderId = payment.metadata.order_id;
+    if (
+      orderId &&
+      payment.metadata.source === 'dispatch-seed' &&
+      payment.status === 'succeeded' &&
+      !paymentsByOrder.has(orderId)
+    ) {
+      // Keep the first (newest) match, as the previous per-order lookup did.
+      paymentsByOrder.set(orderId, payment);
+    }
+  }
   for (const order of orderRows) {
     try {
-      let payment: Stripe.PaymentIntent | undefined;
-      // The SDK's async iterator follows every page; Search is intentionally unused.
-      for await (const candidate of stripe.paymentIntents.list({
-        limit: 100,
-      })) {
-        if (
-          candidate.metadata.order_id === order.id &&
-          candidate.metadata.source === 'dispatch-seed' &&
-          candidate.status === 'succeeded'
-        ) {
-          payment = candidate;
-          break;
-        }
-      }
-
+      let payment = paymentsByOrder.get(order.id);
       const action = payment ? 'reused' : 'created';
       payment ??= await stripe.paymentIntents.create(
         {
