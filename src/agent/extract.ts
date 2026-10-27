@@ -40,6 +40,7 @@ export type ExtractionResult =
   | {
       ok: true;
       facts: ComplaintFacts;
+      orderNumberSource: 'code' | 'model';
       model: string;
       usage: Completion['usage'];
       latencyMs: number;
@@ -78,9 +79,25 @@ export async function extractComplaint(
     try {
       const parsed: unknown = JSON.parse(response.text);
       const facts = complaintFactsSchema.parse(parsed);
+      const matches = body.match(/\bDSP-\d{4}\b/gi) ?? [];
+      const codeOrderNumber =
+        matches.length === 1 ? matches[0].toUpperCase() : undefined;
+      const orderNumberSource =
+        codeOrderNumber === undefined ? 'model' : 'code';
+      if (codeOrderNumber !== undefined) {
+        if (codeOrderNumber !== facts.orderNumber) {
+          // Do not log arbitrary model output or complaint text.
+          logger.info(
+            { orderNumber: codeOrderNumber },
+            'Code and model disagree on the complaint order number; using code',
+          );
+        }
+        facts.orderNumber = codeOrderNumber;
+      }
       return {
         ok: true,
         facts,
+        orderNumberSource,
         model: response.model,
         usage: response.usage,
         latencyMs: response.latencyMs,

@@ -29,6 +29,7 @@ test('valid JSON returns facts and completion metadata on the first attempt', as
   ).toEqual({
     ok: true,
     facts,
+    orderNumberSource: 'code',
     model: 'fake-model',
     usage: { inputTokens: 20, outputTokens: 40 },
     latencyMs: 5,
@@ -153,3 +154,23 @@ test('legacy full and partial intents are rejected', () => {
     );
   }
 });
+
+test.each([
+  ['Please refund DSP-0001.', 'DSP-0001', 'code'],
+  ['Please refund dsp-0001.', 'DSP-0001', 'code'],
+  ['Compare DSP-0001 with DSP-0002.', 'DSP-9999', 'model'],
+  ['The item is broken.', 'DSP-9999', 'model'],
+  ['DSP-0001 was broken; DSP-0001 is my order.', 'DSP-9999', 'model'],
+])(
+  'order number detection: %s',
+  async (body, orderNumber, orderNumberSource) => {
+    const llm = new FakeLlm([
+      JSON.stringify({ ...facts, orderNumber: 'DSP-9999' }),
+    ]);
+    expect(await extractComplaint(body, llm)).toMatchObject({
+      ok: true,
+      facts: { orderNumber },
+      orderNumberSource,
+    });
+  },
+);

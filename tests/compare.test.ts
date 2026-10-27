@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest';
-import { compareFacts, type ExpectedFacts } from '../src/evals/compare.js';
+import {
+  compareFacts,
+  hasConsistentScoredAnswers,
+  type ExpectedFacts,
+} from '../src/evals/compare.js';
 
 const expected: ExpectedFacts = {
   orderNumber: 'DSP-0001',
@@ -43,4 +47,20 @@ test('mood is reported separately and does not fail a complaint', () => {
     { field: 'mood', expected: 'calm', actual: 'angry', scored: false },
   ]);
   expect(differences.some((difference) => difference.scored)).toBe(false);
+});
+
+test('consistency ignores mood but detects a changed scored answer', () => {
+  expect(
+    hasConsistentScoredAnswers([expected, { ...expected, mood: 'angry' }]),
+  ).toBe(true);
+  expect(
+    hasConsistentScoredAnswers([expected, { ...expected, intent: 'unclear' }]),
+  ).toBe(false);
+});
+
+test('failed or missing extractions are not consistent answers', () => {
+  expect(hasConsistentScoredAnswers([expected, null])).toBe(false);
+  expect(hasConsistentScoredAnswers([null, null])).toBe(false);
+  expect(hasConsistentScoredAnswers([])).toBe(false);
+  expect(hasConsistentScoredAnswers([expected])).toBe(true);
 });

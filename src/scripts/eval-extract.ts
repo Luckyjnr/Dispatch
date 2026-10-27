@@ -11,6 +11,7 @@ import { closeDb, db } from '../db/client.js';
 import { complaints } from '../db/schema.js';
 import {
   compareFacts,
+  hasConsistentScoredAnswers,
   scoredFields,
   type Difference,
 } from '../evals/compare.js';
@@ -23,6 +24,7 @@ const labelSchema = complaintFactsSchema
 type Label = z.infer<typeof labelSchema>;
 type CallRecord = {
   complaintNumber: number;
+  repeat: number;
   model: string | null;
   usage: { inputTokens: number; outputTokens: number } | null;
   latencyMs: number;
@@ -30,6 +32,7 @@ type CallRecord = {
 };
 type CaseResult = {
   number: number;
+  repeat: number;
   complaintId: string;
   body: string;
   expected: Label;
@@ -38,25 +41,35 @@ type CaseResult = {
   pass: boolean;
 };
 
-function parseLimit(): number {
+function parseOptions(): { limit: number; repeat: number } {
   const args = process.argv.slice(2);
-  if (args.length === 0) return 20;
-  if (
-    args.length !== 2 ||
-    args[0] !== '--limit' ||
-    !/^\d+$/.test(args[1] ?? '')
-  ) {
-    throw new Error(
-      'Usage: pnpm eval:extract [--limit N], where N is from 1 to 20.',
-    );
+  const options = { limit: 20, repeat: 1 };
+  const seen = new Set<string>();
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (
+      (flag !== '--limit' && flag !== '--repeat') ||
+      seen.has(flag) ||
+      !/^\d+$/.test(value ?? '')
+    ) {
+      throw new Error('Usage: pnpm eval:extract [--limit 1-20] [--repeat N].');
+    }
+    seen.add(flag);
+    const number = Number(value);
+    if (
+      !Number.isSafeInteger(number) ||
+      number < 1 ||
+      (flag === '--limit' && number > 20)
+    ) {
+      throw new Error(
+        'Limit must be from 1 to 20, and repeat must be a positive safe integer.',
+      );
+    }
+    if (flag === '--limit') options.limit = number;
+    else options.repeat = number;
   }
-  const limit = Number(args[1]);
-  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
-    throw new Error(
-      'Usage: pnpm eval:extract [--limit N], where N is from 1 to 20.',
-    );
-  }
-  return limit;
+  return options;
 }
 
 function accuracy(correct: number, total: number) {
@@ -67,7 +80,7 @@ function reportAccuracy(value: ReturnType<typeof accuracy>): string {
 }
 
 try {
-  const limit = parseLimit();
+  const { limit, repeat } = parseOptions();
   const directory = new URL('../../evals/extract/', import.meta.url);
   const raw: unknown = JSON.parse(
     await readFile(new URL('labels.json', directory), 'utf8'),
@@ -103,6 +116,7 @@ try {
   const realClient = new OpenAiCompatibleClient();
   const calls: CallRecord[] = [];
   let activeNumber = 0;
+  let activeRepeat = 0;
   let lastFinished: number | undefined;
   // Throttle every completeJson call, including the extractor's retry. SDK
   // transport retries retain their own bounded retry/backoff policy.
@@ -116,6 +130,7 @@ try {
         const response = await realClient.completeJson(input);
         calls.push({
           complaintNumber: activeNumber,
+          repeat: activeRepeat,
           model: response.model,
           usage: response.usage,
           latencyMs: response.latencyMs,
@@ -125,6 +140,7 @@ try {
       } catch (err) {
         calls.push({
           complaintNumber: activeNumber,
+          repeat: activeRepeat,
           model: null,
           usage: null,
           latencyMs: Math.round(performance.now() - start),
@@ -145,35 +161,50 @@ try {
     const expected = labels[String(number)];
     if (!complaint || !expected)
       throw new Error('A selected complaint or label is missing.');
-    const result = await extractComplaint(complaint.body, trackedClient);
-    const differences = result.ok ? compareFacts(expected, result.facts) : [];
-    const pass =
-      result.ok && !differences.some((difference) => difference.scored);
-    results.push({
-      number,
-      complaintId: id,
-      body: complaint.body,
-      expected,
-      result,
-      differences,
-      pass,
-    });
-    if (!result.ok) {
-      console.log(
-        `${String(number)}. FAIL ${result.reason} ${JSON.stringify(result.detail)}`,
-      );
-    } else {
-      const details = differences
-        .map(
-          (difference) =>
-            `${difference.field}: expected ${JSON.stringify(difference.expected)}, got ${JSON.stringify(difference.actual)}`,
-        )
-        .join('; ');
-      console.log(
-        `${String(number)}. ${pass ? 'PASS' : 'FAIL'}${details ? ` ${details}` : ''}`,
-      );
+    for (let iteration = 1; iteration <= repeat; iteration += 1) {
+      activeRepeat = iteration;
+      const result = await extractComplaint(complaint.body, trackedClient);
+      const differences = result.ok ? compareFacts(expected, result.facts) : [];
+      const pass =
+        result.ok && !differences.some((difference) => difference.scored);
+      results.push({
+        number,
+        repeat: iteration,
+        complaintId: id,
+        body: complaint.body,
+        expected,
+        result,
+        differences,
+        pass,
+      });
+      if (!result.ok) {
+        console.log(
+          `${String(number)} (run ${String(iteration)}/${String(repeat)}). FAIL ${result.reason} ${JSON.stringify(result.detail)}`,
+        );
+      } else {
+        const details = differences
+          .map(
+            (difference) =>
+              `${difference.field}: expected ${JSON.stringify(difference.expected)}, got ${JSON.stringify(difference.actual)}`,
+          )
+          .join('; ');
+        console.log(
+          `${String(number)} (run ${String(iteration)}/${String(repeat)}). ${pass ? 'PASS' : 'FAIL'}${details ? ` ${details}` : ''}`,
+        );
+      }
     }
   }
+
+  const consistency = {
+    consistent: ids.filter((_, index) =>
+      hasConsistentScoredAnswers(
+        results
+          .filter((row) => row.number === index + 1)
+          .map((row) => (row.result.ok ? row.result.facts : null)),
+      ),
+    ).length,
+    total: ids.length,
+  };
 
   // A failed extraction counts as incorrect for every field, rather than
   // disappearing from the denominator and artificially improving accuracy.
@@ -207,6 +238,7 @@ try {
     ...new Set(calls.flatMap((call) => (call.model ? [call.model] : []))),
   ];
   const summary = {
+    consistency,
     fullyCorrect: results.filter((row) => row.pass).length,
     total: results.length,
     fieldAccuracy,
@@ -228,7 +260,10 @@ try {
   };
   console.log('');
   console.log(
-    `Complaints fully correct: ${String(summary.fullyCorrect)}/${String(summary.total)}`,
+    `Extraction runs fully correct: ${String(summary.fullyCorrect)}/${String(summary.total)}`,
+  );
+  console.log(
+    `Consistency: ${String(consistency.consistent)}/${String(consistency.total)} complaints gave the same scored answer every run`,
   );
   for (const [field, value] of Object.entries(fieldAccuracy))
     console.log(`${field}: ${reportAccuracy(value)}`);
@@ -272,6 +307,7 @@ try {
       model: config.LLM_MODEL,
       reasoningEffort: summary.reasoningEffort,
       limit,
+      repeat,
       spacingMs: 2500,
       timeoutMs: 30000,
       maxRetries: 2,

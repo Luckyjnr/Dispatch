@@ -32,3 +32,19 @@ export function compareFacts(
       scored: field !== 'mood',
     }));
 }
+
+// Extraction failures are not consistent answers; mood and summary are unscored.
+export function hasConsistentScoredAnswers(
+  answers: readonly (ExpectedFacts | null)[],
+): boolean {
+  const first = answers[0];
+  return (
+    first !== undefined &&
+    first !== null &&
+    answers.every(
+      (answer) =>
+        answer !== null &&
+        scoredFields.every((field) => answer[field] === first[field]),
+    )
+  );
+}

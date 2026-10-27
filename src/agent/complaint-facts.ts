@@ -12,8 +12,8 @@ export const complaintFactsSchema = z.strictObject({
     .describe(
       [
         'refund = customer asks for money back (full or part).',
-        'not_a_refund = customer wants something else (delivery date, replacement, information).',
-        'unclear = cannot tell what they want.',
+        'not_a_refund = a clear, specific ask for something other than money (delivery date, replacement, repair of a named fault).',
+        'unclear = cannot tell what they want; vague requests like fix it or sort this out without detail.',
       ].join('\n'),
     ),
   issue: z
@@ -27,8 +27,8 @@ export const complaintFactsSchema = z.strictObject({
     ])
     .describe(
       [
-        'damaged = item arrived physically broken or damaged.',
-        'defective = item does not work as intended.',
+        'damaged = physically harmed, usually in shipping (cracked, shattered, crushed, spilled).',
+        'defective = does not work properly (will not turn on, stopped working, leaks, broken switch or button).',
         'wrong_item = customer received a different item from the one ordered.',
         'missing_part = an item or essential component is missing from the delivery.',
         'not_delivered = customer says the order has not arrived.',
