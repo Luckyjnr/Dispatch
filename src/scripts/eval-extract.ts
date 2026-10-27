@@ -1,0 +1,313 @@
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+import { inArray } from 'drizzle-orm';
+import { z } from 'zod';
+import { complaintFactsSchema } from '../agent/complaint-facts.js';
+import { extractComplaint, type ExtractionResult } from '../agent/extract.js';
+import { COMPLAINT_FACTS_SYSTEM_PROMPT } from '../agent/prompts.js';
+import { closeDb, db } from '../db/client.js';
+import { complaints } from '../db/schema.js';
+import {
+  compareFacts,
+  scoredFields,
+  type Difference,
+} from '../evals/compare.js';
+import { OpenAiCompatibleClient, type LlmClient } from '../llm/client.js';
+import { getLlmConfig } from '../llm/config.js';
+
+const labelSchema = complaintFactsSchema
+  .omit({ summary: true })
+  .extend({ note: z.string() });
+type Label = z.infer<typeof labelSchema>;
+type CallRecord = {
+  complaintNumber: number;
+  model: string | null;
+  usage: { inputTokens: number; outputTokens: number } | null;
+  latencyMs: number;
+  returned: boolean;
+};
+type CaseResult = {
+  number: number;
+  complaintId: string;
+  body: string;
+  expected: Label;
+  result: ExtractionResult;
+  differences: Difference[];
+  pass: boolean;
+};
+
+function parseLimit(): number {
+  const args = process.argv.slice(2);
+  if (args.length === 0) return 20;
+  if (
+    args.length !== 2 ||
+    args[0] !== '--limit' ||
+    !/^\d+$/.test(args[1] ?? '')
+  ) {
+    throw new Error(
+      'Usage: pnpm eval:extract [--limit N], where N is from 1 to 20.',
+    );
+  }
+  const limit = Number(args[1]);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 20) {
+    throw new Error(
+      'Usage: pnpm eval:extract [--limit N], where N is from 1 to 20.',
+    );
+  }
+  return limit;
+}
+
+function accuracy(correct: number, total: number) {
+  return { correct, total, accuracy: total === 0 ? 0 : correct / total };
+}
+function reportAccuracy(value: ReturnType<typeof accuracy>): string {
+  return `${String(value.correct)}/${String(value.total)} (${(value.accuracy * 100).toFixed(1)}%)`;
+}
+
+try {
+  const limit = parseLimit();
+  const directory = new URL('../../evals/extract/', import.meta.url);
+  const raw: unknown = JSON.parse(
+    await readFile(new URL('labels.json', directory), 'utf8'),
+  );
+  const labels = z.record(z.string(), labelSchema).parse(raw);
+  if (
+    Object.keys(labels).length !== 20 ||
+    Array.from({ length: 20 }, (_, i) => String(i + 1)).some(
+      (number) => !labels[number],
+    )
+  ) {
+    throw new Error(
+      'Labels must contain exactly complaint numbers 1 through 20.',
+    );
+  }
+  const ids = Array.from(
+    { length: limit },
+    (_, index) =>
+      `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+  );
+  const rows = await db
+    .select()
+    .from(complaints)
+    .where(inArray(complaints.id, ids));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  if (ids.some((id) => !byId.has(id))) {
+    throw new Error(
+      'A selected seeded complaint is missing. Seed the database before running the eval.',
+    );
+  }
+  const config = getLlmConfig();
+  const startedAt = new Date().toISOString();
+  const realClient = new OpenAiCompatibleClient();
+  const calls: CallRecord[] = [];
+  let activeNumber = 0;
+  let lastFinished: number | undefined;
+  // Throttle every completeJson call, including the extractor's retry. SDK
+  // transport retries retain their own bounded retry/backoff policy.
+  const trackedClient: LlmClient = {
+    async completeJson(input) {
+      if (lastFinished !== undefined) {
+        await delay(Math.max(0, 2500 - (performance.now() - lastFinished)));
+      }
+      const start = performance.now();
+      try {
+        const response = await realClient.completeJson(input);
+        calls.push({
+          complaintNumber: activeNumber,
+          model: response.model,
+          usage: response.usage,
+          latencyMs: response.latencyMs,
+          returned: true,
+        });
+        return response;
+      } catch (err) {
+        calls.push({
+          complaintNumber: activeNumber,
+          model: null,
+          usage: null,
+          latencyMs: Math.round(performance.now() - start),
+          returned: false,
+        });
+        // The extractor logs and returns only allowlisted error diagnostics.
+        throw err;
+      } finally {
+        lastFinished = performance.now();
+      }
+    },
+  };
+  const results: CaseResult[] = [];
+  for (const [index, id] of ids.entries()) {
+    const number = index + 1;
+    activeNumber = number;
+    const complaint = byId.get(id);
+    const expected = labels[String(number)];
+    if (!complaint || !expected)
+      throw new Error('A selected complaint or label is missing.');
+    const result = await extractComplaint(complaint.body, trackedClient);
+    const differences = result.ok ? compareFacts(expected, result.facts) : [];
+    const pass =
+      result.ok && !differences.some((difference) => difference.scored);
+    results.push({
+      number,
+      complaintId: id,
+      body: complaint.body,
+      expected,
+      result,
+      differences,
+      pass,
+    });
+    if (!result.ok) {
+      console.log(
+        `${String(number)}. FAIL ${result.reason} ${JSON.stringify(result.detail)}`,
+      );
+    } else {
+      const details = differences
+        .map(
+          (difference) =>
+            `${difference.field}: expected ${JSON.stringify(difference.expected)}, got ${JSON.stringify(difference.actual)}`,
+        )
+        .join('; ');
+      console.log(
+        `${String(number)}. ${pass ? 'PASS' : 'FAIL'}${details ? ` ${details}` : ''}`,
+      );
+    }
+  }
+
+  // A failed extraction counts as incorrect for every field, rather than
+  // disappearing from the denominator and artificially improving accuracy.
+  const fieldAccuracy = Object.fromEntries(
+    scoredFields.map((field) => [
+      field,
+      accuracy(
+        results.filter(
+          (row) =>
+            row.result.ok && row.result.facts[field] === row.expected[field],
+        ).length,
+        results.length,
+      ),
+    ]),
+  );
+  const moodAgreement = accuracy(
+    results.filter(
+      (row) => row.result.ok && row.result.facts.mood === row.expected.mood,
+    ).length,
+    results.length,
+  );
+  const totalInputTokens = calls.reduce(
+    (total, call) => total + (call.usage?.inputTokens ?? 0),
+    0,
+  );
+  const totalOutputTokens = calls.reduce(
+    (total, call) => total + (call.usage?.outputTokens ?? 0),
+    0,
+  );
+  const models = [
+    ...new Set(calls.flatMap((call) => (call.model ? [call.model] : []))),
+  ];
+  const summary = {
+    fullyCorrect: results.filter((row) => row.pass).length,
+    total: results.length,
+    fieldAccuracy,
+    moodAgreement,
+    failures: results.filter((row) => !row.result.ok).length,
+    totalInputTokens,
+    totalOutputTokens,
+    callsWithUnknownUsage: calls.filter((call) => call.usage === null).length,
+    averageLatencyMs: calls.length
+      ? Math.round(
+          calls.reduce((total, call) => total + call.latencyMs, 0) /
+            calls.length,
+        )
+      : 0,
+    slowestLatencyMs: Math.max(0, ...calls.map((call) => call.latencyMs)),
+    model: config.LLM_MODEL,
+    returnedModels: models,
+    reasoningEffort: config.LLM_REASONING_EFFORT ?? 'default',
+  };
+  console.log('');
+  console.log(
+    `Complaints fully correct: ${String(summary.fullyCorrect)}/${String(summary.total)}`,
+  );
+  for (const [field, value] of Object.entries(fieldAccuracy))
+    console.log(`${field}: ${reportAccuracy(value)}`);
+  console.log(`Mood agreement (not scored): ${reportAccuracy(moodAgreement)}`);
+  console.log(`Failures: ${String(summary.failures)}`);
+  console.log(
+    `Tokens: ${String(totalInputTokens)} input, ${String(totalOutputTokens)} output`,
+  );
+  if (summary.callsWithUnknownUsage)
+    console.log(
+      `Calls with unavailable token usage: ${String(summary.callsWithUnknownUsage)}`,
+    );
+  console.log(
+    `Latency per LLM call: average ${String(summary.averageLatencyMs)} ms, slowest ${String(summary.slowestLatencyMs)} ms`,
+  );
+  console.log(
+    `Model: ${summary.model}${models.length ? ` (returned: ${models.join(', ')})` : ''}`,
+  );
+  console.log(`Reasoning effort: ${summary.reasoningEffort}`);
+
+  const baseUrl = new URL(config.LLM_BASE_URL);
+  baseUrl.username = '';
+  baseUrl.password = '';
+  baseUrl.search = '';
+  baseUrl.hash = '';
+  const safeModel = config.LLM_MODEL.replace(/\//g, '_').replace(
+    /[^a-zA-Z0-9_.-]/g,
+    '_',
+  );
+  const runDirectory = new URL('runs/', directory);
+  await mkdir(runDirectory, { recursive: true });
+  const destination = new URL(
+    `${startedAt}-${safeModel}-${summary.reasoningEffort}.json`,
+    runDirectory,
+  );
+  const run = {
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    config: {
+      baseUrl: baseUrl.toString().replaceAll(config.LLM_API_KEY, '[Redacted]'),
+      model: config.LLM_MODEL,
+      reasoningEffort: summary.reasoningEffort,
+      limit,
+      spacingMs: 2500,
+      timeoutMs: 30000,
+      maxRetries: 2,
+      temperature: 0,
+      scoredFields,
+      prompt: COMPLAINT_FACTS_SYSTEM_PROMPT,
+    },
+    results,
+    calls,
+    summary,
+  };
+  await writeFile(destination, JSON.stringify(run, null, 2) + '\n', {
+    flag: 'wx',
+  });
+  console.log(`Saved run: ${fileURLToPath(destination)}`);
+  if (summary.failures) process.exitCode = 1;
+} catch (err) {
+  // Do not print raw driver/provider errors or invalid label contents.
+  console.log({
+    err: {
+      message:
+        'Extraction eval could not complete. Check arguments, labels, seeded complaints, and LLM configuration.',
+      isError: err instanceof Error,
+    },
+  });
+  process.exitCode = 1;
+} finally {
+  try {
+    await closeDb();
+  } catch (err) {
+    console.log({
+      err: {
+        message: 'Database cleanup failed.',
+        isError: err instanceof Error,
+      },
+    });
+    process.exitCode = 1;
+  }
+}

@@ -8,3 +8,4 @@ logs/
 *.log
 .DS_Store
 .pnpm-store/
+evals/extract/runs/
