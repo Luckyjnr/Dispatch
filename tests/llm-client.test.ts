@@ -22,6 +22,7 @@ vi.mock('openai', () => ({
 beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
+  vi.stubEnv('LLM_REASONING_EFFORT', undefined);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -114,4 +115,20 @@ test('missing content and usage are returned as empty text and null usage', asyn
     text: '',
     usage: null,
   });
+});
+
+test('reasoning effort is sent only when configured', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  vi.stubEnv('LLM_REASONING_EFFORT', 'low');
+  mocks.complete.mockResolvedValue({
+    choices: [{ message: { content: '{}' } }],
+    model: 'fake-model',
+  });
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await new OpenAiCompatibleClient().completeJson(input);
+  expect(mocks.complete).toHaveBeenCalledWith(
+    expect.objectContaining({ reasoning_effort: 'low' }),
+  );
 });

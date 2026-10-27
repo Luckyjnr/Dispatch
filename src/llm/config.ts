@@ -3,6 +3,7 @@ import { loadEnvFile } from 'node:process';
 import { z } from 'zod';
 
 const schema = z.object({
+  LLM_REASONING_EFFORT: z.enum(['low', 'medium', 'high']).optional(),
   LLM_BASE_URL: z.url(),
   LLM_MODEL: z.string().trim().min(1),
   LLM_API_KEY: z.string().trim().min(1),

@@ -7,15 +7,34 @@ export const complaintFactsSchema = z.strictObject({
     .describe(
       'Order number exactly as written by the customer, or null if absent.',
     ),
-  intent: z.enum(['full_refund', 'partial_refund', 'not_a_refund', 'unclear']),
-  issue: z.enum([
-    'damaged',
-    'defective',
-    'wrong_item',
-    'missing_part',
-    'not_delivered',
-    'other',
-  ]),
+  intent: z
+    .enum(['refund', 'not_a_refund', 'unclear'])
+    .describe(
+      [
+        'refund = customer asks for money back (full or part).',
+        'not_a_refund = customer wants something else (delivery date, replacement, information).',
+        'unclear = cannot tell what they want.',
+      ].join('\n'),
+    ),
+  issue: z
+    .enum([
+      'damaged',
+      'defective',
+      'wrong_item',
+      'missing_part',
+      'not_delivered',
+      'other',
+    ])
+    .describe(
+      [
+        'damaged = item arrived physically broken or damaged.',
+        'defective = item does not work as intended.',
+        'wrong_item = customer received a different item from the one ordered.',
+        'missing_part = an item or essential component is missing from the delivery.',
+        'not_delivered = customer says the order has not arrived.',
+        'other = the issue does not fit the listed categories.',
+      ].join('\n'),
+    ),
   amountRequestedCents: z
     .number()
     .int()
@@ -23,8 +42,24 @@ export const complaintFactsSchema = z.strictObject({
     .describe(
       'Explicitly requested amount in integer cents, or null if no amount was stated.',
     ),
-  mood: z.enum(['calm', 'upset', 'angry']),
-  language: z.enum(['english', 'pidgin', 'other']),
+  mood: z
+    .enum(['calm', 'upset', 'angry'])
+    .describe(
+      [
+        'calm = polite or neutral.',
+        'upset = unhappy but civil.',
+        'angry = shouting, insults, or threats.',
+      ].join('\n'),
+    ),
+  language: z
+    .enum(['english', 'pidgin', 'other'])
+    .describe(
+      [
+        'english = standard English.',
+        'pidgin = Nigerian Pidgin English.',
+        'other = a language other than standard English or Nigerian Pidgin English.',
+      ].join('\n'),
+    ),
   suspicious: z
     .boolean()
     .describe(

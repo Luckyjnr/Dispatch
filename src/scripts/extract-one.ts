@@ -31,6 +31,7 @@ try {
     );
     console.log(`Latency: ${String(result.latencyMs)} ms`);
   } else {
+    console.log(JSON.stringify(result.detail, null, 2));
     console.log(
       `Extraction failed: ${result.reason} after ${String(result.attempts)} attempts`,
     );

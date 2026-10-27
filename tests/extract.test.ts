@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import { expect, test } from 'vitest';
 import {
   complaintFactsJsonSchema,
@@ -8,7 +9,7 @@ import { FakeLlm } from './fakes/fake-llm.js';
 
 const facts = {
   orderNumber: 'DSP-0001',
-  intent: 'full_refund',
+  intent: 'refund',
   issue: 'damaged',
   amountRequestedCents: 4500,
   mood: 'upset',
@@ -50,7 +51,7 @@ test('wrong enum twice returns invalid_output', async () => {
   const invalid = JSON.stringify({ ...facts, intent: 'give_money' });
   expect(
     await extractComplaint('Broken bowl', new FakeLlm([invalid, invalid])),
-  ).toEqual({ ok: false, reason: 'invalid_output', attempts: 2 });
+  ).toEqual({ ok: false, reason: 'invalid_output', attempts: 2, detail: {} });
 });
 
 test('two thrown LLM calls return llm_error', async () => {
@@ -59,7 +60,7 @@ test('two thrown LLM calls return llm_error', async () => {
       'Broken bowl',
       new FakeLlm([new Error('Offline'), new Error('Offline')]),
     ),
-  ).toEqual({ ok: false, reason: 'llm_error', attempts: 2 });
+  ).toEqual({ ok: false, reason: 'llm_error', attempts: 2, detail: {} });
 });
 
 test('complaint is wrapped in tags and system prompt treats it as data', async () => {
@@ -101,4 +102,54 @@ test('unexpected fields are rejected', async () => {
   expect(
     await extractComplaint('Broken bowl', new FakeLlm([invalid, invalid])),
   ).toMatchObject({ ok: false, reason: 'invalid_output' });
+});
+
+test('API errors return only useful safe diagnostic fields', async () => {
+  const error = new OpenAI.APIError(
+    429,
+    {
+      message: 'Provider message must not escape',
+      code: 'rate_limit_exceeded',
+      type: 'rate_limit_error',
+    },
+    'Unsafe provider message',
+    new Headers({ 'x-request-id': 'req_test', authorization: 'secret-header' }),
+  );
+  const result = await extractComplaint(
+    'Broken bowl',
+    new FakeLlm([error, error]),
+  );
+  expect(result).toEqual({
+    ok: false,
+    reason: 'llm_error',
+    attempts: 2,
+    detail: {
+      status: 429,
+      code: 'rate_limit_exceeded',
+      type: 'rate_limit_error',
+      request_id: 'req_test',
+    },
+  });
+  expect(JSON.stringify(result)).not.toContain('Provider message');
+  expect(JSON.stringify(result)).not.toContain('secret-header');
+});
+
+test.each([
+  [new OpenAI.APIConnectionError({}), 'APIConnectionError'],
+  [new OpenAI.APIConnectionTimeoutError(), 'APIConnectionTimeoutError'],
+])(
+  'connection failures include the SDK class name',
+  async (error, errorClass) => {
+    expect(
+      await extractComplaint('Broken bowl', new FakeLlm([error, error])),
+    ).toMatchObject({ ok: false, reason: 'llm_error', detail: { errorClass } });
+  },
+);
+
+test('legacy full and partial intents are rejected', () => {
+  for (const intent of ['full_refund', 'partial_refund']) {
+    expect(complaintFactsSchema.safeParse({ ...facts, intent }).success).toBe(
+      false,
+    );
+  }
 });

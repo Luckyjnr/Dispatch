@@ -33,6 +33,9 @@ export class OpenAiCompatibleClient implements LlmClient {
     const response = await this.sdk.chat.completions.create({
       model: config.LLM_MODEL,
       temperature: 0,
+      ...(config.LLM_REASONING_EFFORT
+        ? { reasoning_effort: config.LLM_REASONING_EFFORT }
+        : {}),
       messages: [
         { role: 'system', content: input.system },
         { role: 'user', content: input.user },

@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import { logger } from '../lib/logger.js';
 import type { LlmClient } from '../llm/client.js';
 import {
@@ -8,6 +9,33 @@ import {
 import { COMPLAINT_FACTS_SYSTEM_PROMPT } from './prompts.js';
 
 type Completion = Awaited<ReturnType<LlmClient['completeJson']>>;
+export type ExtractionErrorDetail = {
+  status?: number;
+  code?: string | null;
+  type?: string | null;
+  request_id?: string | null;
+  errorClass?: string;
+};
+
+function errorDetail(error: unknown): ExtractionErrorDetail {
+  if (!(error instanceof OpenAI.APIError)) return {};
+  const status: unknown = error.status;
+  return {
+    ...(typeof status === 'number' ? { status } : {}),
+    code: error.code,
+    type: error.type,
+    request_id: error.requestID,
+    ...(error instanceof OpenAI.APIConnectionError
+      ? {
+          errorClass:
+            error instanceof OpenAI.APIConnectionTimeoutError
+              ? 'APIConnectionTimeoutError'
+              : 'APIConnectionError',
+        }
+      : {}),
+  };
+}
+
 export type ExtractionResult =
   | {
       ok: true;
@@ -17,13 +45,19 @@ export type ExtractionResult =
       latencyMs: number;
       attempts: number;
     }
-  | { ok: false; reason: 'invalid_output' | 'llm_error'; attempts: number };
+  | {
+      ok: false;
+      reason: 'invalid_output' | 'llm_error';
+      attempts: number;
+      detail: ExtractionErrorDetail;
+    };
 
 export async function extractComplaint(
   body: string,
   llm: LlmClient,
 ): Promise<ExtractionResult> {
   let reason: 'invalid_output' | 'llm_error' = 'llm_error';
+  let detail: ExtractionErrorDetail = {};
   for (let attempts = 1; attempts <= 2; attempts += 1) {
     let response: Completion;
     try {
@@ -34,12 +68,9 @@ export async function extractComplaint(
         jsonSchema: complaintFactsJsonSchema,
       });
     } catch (error) {
-      // Provider errors may contain credentials, request bodies, or headers.
-      // Log only a safe diagnostic, never the raw SDK exception.
-      const err = {
-        message: 'The LLM request failed.',
-        isError: error instanceof Error,
-      };
+      // Allowlist diagnostics; never serialize provider messages, headers, or bodies.
+      detail = errorDetail(error);
+      const err = { ...detail };
       logger.error({ err, attempts }, 'Complaint extraction call failed');
       reason = 'llm_error';
       continue;
@@ -63,8 +94,9 @@ export async function extractComplaint(
       };
       logger.error({ err, attempts }, 'Complaint extraction validation failed');
       reason = 'invalid_output';
+      detail = {};
     }
   }
   // The final attempt determines the failure reason when failures are mixed.
-  return { ok: false, reason, attempts: 2 };
+  return { ok: false, reason, attempts: 2, detail };
 }
