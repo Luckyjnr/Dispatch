@@ -28,10 +28,12 @@
     "db:reset": "pnpm db:seed && pnpm stripe:sync",
     "demo:race": "tsx src/scripts/demo-race.ts",
     "refunds:sweep": "tsx src/scripts/refunds-sweep.ts",
-    "loom": "tsx src/scripts/loom-demo.ts"
+    "loom": "tsx src/scripts/loom-demo.ts",
+    "extract:one": "tsx src/scripts/extract-one.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
+    "openai": "^7.43.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "stripe": "^23.0.0",
