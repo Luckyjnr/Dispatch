@@ -31,20 +31,65 @@ export async function runTool(
       // Do not echo values, unknown property names, or Zod messages. Only
       // schema-defined field names are safe to return to the model.
       const fields = Object.keys(z.toJSONSchema(tool.input).properties ?? {});
+      const invalid = [
+        ...new Set(
+          parsed.error.issues.flatMap((issue) => {
+            const field = issue.path[0];
+            return typeof field === 'string' && fields.includes(field)
+              ? [field]
+              : [];
+          }),
+        ),
+      ];
+      const parts: string[] = [];
+      if (invalid.length)
+        parts.push(`Invalid or missing: ${invalid.join(', ')}.`);
+      if (
+        parsed.error.issues.some((issue) => issue.code === 'unrecognized_keys')
+      ) {
+        parts.push('Unexpected fields are not allowed.');
+      }
+      parts.push(`Expected fields: ${fields.join(', ')}.`);
       return {
         ok: false,
         error: 'INVALID_ARGUMENTS',
-        message: fields.join(', '),
+        message: parts.join(' '),
       };
     }
     return await tool.run(parsed.data, ctx);
   } catch (error) {
-    // Database errors can echo complaint text and credentials in their detail.
-    const err = {
-      message: 'Unexpected tool execution error.',
-      isError: error instanceof Error,
+    // Whitelist diagnostics from the direct error or Drizzle's cause. Never
+    // serialize the exception itself: it can contain SQL and customer data.
+    const err: { errorClass: string; code?: string; constraint?: string } = {
+      errorClass:
+        error instanceof Error ? error.constructor.name : 'UnknownError',
     };
-    logger.error({ err }, 'Agent tool failed');
+    const cause =
+      typeof error === 'object' && error !== null && 'cause' in error
+        ? error.cause
+        : undefined;
+    for (const candidate of [error, cause]) {
+      if (
+        typeof candidate !== 'object' ||
+        candidate === null ||
+        !('code' in candidate)
+      )
+        continue;
+      if (
+        typeof candidate.code !== 'string' ||
+        !/^[0-9A-Z]{5}$/.test(candidate.code)
+      )
+        continue;
+      err.code = candidate.code;
+      if (
+        'constraint' in candidate &&
+        typeof candidate.constraint === 'string'
+      ) {
+        err.constraint = candidate.constraint;
+      }
+      break;
+    }
+    logger.error({ tool: name, err }, 'Agent tool failed');
     return {
       ok: false,
       error: 'TOOL_FAILED',

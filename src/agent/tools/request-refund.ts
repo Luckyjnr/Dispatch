@@ -8,7 +8,7 @@ import { orderNotFound } from './lookup-order.js';
 import type { AgentTool } from './types.js';
 
 const input = z.strictObject({
-  orderNumber: z.string().min(1),
+  orderNumber: z.string().trim().toUpperCase().min(1),
   amountCents: z.number().int().positive(),
   reason: z.string().min(1),
 });

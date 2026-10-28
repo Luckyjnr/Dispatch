@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
+import { logger } from '../src/lib/logger.js';
 import { config } from '../src/config/env.js';
 import {
   auditLog,
@@ -22,27 +23,23 @@ async function fixture(amountTotal = 9500) {
   const customerId = randomUUID();
   const complaintId = randomUUID();
   const orderId = randomUUID();
-  const orderNumber = `TEST-${orderId}`;
+  const orderNumber = `TEST-${orderId.toUpperCase()}`;
   await testDb
     .insert(customers)
     .values({ id: customerId, email: `${customerId}@example.com` });
-  await testDb
-    .insert(orders)
-    .values({
-      id: orderId,
-      orderNumber,
-      customerId,
-      amountTotal,
-      stripePaymentIntentId: `pi_fake_${orderId}`,
-    });
-  await testDb
-    .insert(complaints)
-    .values({
-      id: complaintId,
-      customerId,
-      body: 'The item arrived damaged. Please refund it.',
-      orderNumberMentioned: orderNumber,
-    });
+  await testDb.insert(orders).values({
+    id: orderId,
+    orderNumber,
+    customerId,
+    amountTotal,
+    stripePaymentIntentId: `pi_fake_${orderId}`,
+  });
+  await testDb.insert(complaints).values({
+    id: complaintId,
+    customerId,
+    body: 'The item arrived damaged. Please refund it.',
+    orderNumberMentioned: orderNumber,
+  });
   return { ctx: { customerId, complaintId }, orderId, orderNumber };
 }
 
@@ -190,7 +187,8 @@ test.each(['customerId', 'complaintId'])(
     expect(result).toEqual({
       ok: false,
       error: 'INVALID_ARGUMENTS',
-      message: 'orderNumber',
+      message:
+        'Unexpected fields are not allowed. Expected fields: orderNumber.',
     });
   },
 );
@@ -200,7 +198,7 @@ test('missing required arguments return only field names', async () => {
   expect(await runTool('lookup_order', {}, ctx)).toEqual({
     ok: false,
     error: 'INVALID_ARGUMENTS',
-    message: 'orderNumber',
+    message: 'Invalid or missing: orderNumber. Expected fields: orderNumber.',
   });
 });
 
@@ -327,4 +325,135 @@ test('schemas reject injected context ids for every tool', () => {
       }).success,
     ).toBe(false);
   }
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+test('lookup normalizes whitespace and lowercase order numbers', async () => {
+  const { ctx, orderId } = await fixture();
+  await testDb
+    .update(orders)
+    .set({ orderNumber: 'DSP-0001' })
+    .where(eq(orders.id, orderId));
+  expect(
+    await runTool('lookup_order', { orderNumber: ' dsp-0001 ' }, ctx),
+  ).toMatchObject({ ok: true, data: { orderNumber: 'DSP-0001' } });
+});
+
+test('refund requests normalize whitespace and lowercase order numbers', async () => {
+  const { ctx, orderId } = await fixture();
+  await testDb
+    .update(orders)
+    .set({ orderNumber: 'DSP-0001' })
+    .where(eq(orders.id, orderId));
+  expect(
+    await runTool(
+      'request_refund',
+      { orderNumber: ' dsp-0001 ', amountCents: 1000, reason: 'Damaged' },
+      ctx,
+    ),
+  ).toMatchObject({ ok: true, data: { status: 'approved' } });
+});
+
+test('missing refund amount has an exact actionable message', async () => {
+  const { ctx, orderNumber } = await fixture();
+  expect(
+    await runTool('request_refund', { orderNumber, reason: 'Damaged' }, ctx),
+  ).toEqual({
+    ok: false,
+    error: 'INVALID_ARGUMENTS',
+    message:
+      'Invalid or missing: amountCents. Expected fields: orderNumber, amountCents, reason.',
+  });
+});
+
+test('wrong argument type names the schema field without echoing its value', async () => {
+  const { ctx, orderNumber } = await fixture();
+  expect(
+    await runTool(
+      'request_refund',
+      { orderNumber, amountCents: 'secret-value', reason: 'Damaged' },
+      ctx,
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'INVALID_ARGUMENTS',
+    message:
+      'Invalid or missing: amountCents. Expected fields: orderNumber, amountCents, reason.',
+  });
+});
+
+test('extra arguments are rejected without naming the unexpected key', async () => {
+  const { ctx, orderNumber } = await fixture();
+  expect(
+    await runTool(
+      'request_refund',
+      {
+        orderNumber,
+        amountCents: 1000,
+        reason: 'Damaged',
+        'secret-key': 'secret-value',
+      },
+      ctx,
+    ),
+  ).toEqual({
+    ok: false,
+    error: 'INVALID_ARGUMENTS',
+    message:
+      'Unexpected fields are not allowed. Expected fields: orderNumber, amountCents, reason.',
+  });
+});
+
+test.each(['direct', 'cause'])(
+  'logs only safe Postgres diagnostics from %s',
+  async (location) => {
+    const tool = agentTools.find(
+      (candidate) => candidate.name === 'lookup_order',
+    );
+    if (!tool) throw new Error('Tool missing');
+    const databaseError = Object.assign(new Error('secret-message'), {
+      code: '23505',
+      constraint: 'refunds_one_live_per_order',
+      detail: 'secret-detail',
+      query: 'secret-query',
+      parameters: ['secret-parameter'],
+    });
+    const error =
+      location === 'direct'
+        ? databaseError
+        : new Error('secret-wrapper', { cause: databaseError });
+    vi.spyOn(tool, 'run').mockRejectedValueOnce(error);
+    const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+    const { ctx } = await fixture();
+    expect(
+      await runTool('lookup_order', { orderNumber: 'DSP-0001' }, ctx),
+    ).toMatchObject({ ok: false, error: 'TOOL_FAILED' });
+    expect(log).toHaveBeenCalledWith(
+      {
+        tool: 'lookup_order',
+        err: {
+          errorClass: 'Error',
+          code: '23505',
+          constraint: 'refunds_one_live_per_order',
+        },
+      },
+      'Agent tool failed',
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain('secret-');
+  },
+);
+
+test('ordinary errors log their class and tool without exception contents', async () => {
+  const tool = agentTools.find(
+    (candidate) => candidate.name === 'lookup_order',
+  );
+  if (!tool) throw new Error('Tool missing');
+  vi.spyOn(tool, 'run').mockRejectedValueOnce(new TypeError('secret-message'));
+  const log = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
+  const { ctx } = await fixture();
+  await runTool('lookup_order', { orderNumber: 'DSP-0001' }, ctx);
+  expect(log).toHaveBeenCalledWith(
+    { tool: 'lookup_order', err: { errorClass: 'TypeError' } },
+    'Agent tool failed',
+  );
 });

@@ -12,7 +12,9 @@ export function orderNotFound(): ToolResult {
   };
 }
 
-const input = z.strictObject({ orderNumber: z.string().min(1) });
+const input = z.strictObject({
+  orderNumber: z.string().trim().toUpperCase().min(1),
+});
 export const lookupOrderTool: AgentTool<z.infer<typeof input>> = {
   name: 'lookup_order',
   description:
