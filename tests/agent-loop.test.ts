@@ -675,3 +675,36 @@ test('repair is also attempted on the single retry and on output_parse_failed', 
   expect(result.steps[0]?.repaired).toBe(true);
   expect((await saved(complaintId)).run?.repairs).toBe(1);
 });
+
+test('run reliability records retries and actual use of the fallback reply', async () => {
+  const { complaintId } = await fixture();
+  await runAgent(
+    complaintId,
+    new FakeLlm([facts], [malformedReply(), malformedReply()]),
+  );
+  expect((await saved(complaintId)).run).toMatchObject({
+    retries: 1,
+    usedFallbackReply: true,
+  });
+});
+
+test('successful extraction retry is recorded without a fallback', async () => {
+  const { complaintId } = await fixture();
+  await runAgent(
+    complaintId,
+    new FakeLlm(['invalid JSON', facts], [finish('no_refund')]),
+  );
+  expect((await saved(complaintId)).run).toMatchObject({
+    retries: 1,
+    usedFallbackReply: false,
+  });
+});
+
+test('the guard response is not counted as the failure fallback', async () => {
+  const { complaintId } = await fixture();
+  await runAgent(complaintId, new FakeLlm([suspiciousFacts]));
+  expect((await saved(complaintId)).run).toMatchObject({
+    retries: 0,
+    usedFallbackReply: false,
+  });
+});

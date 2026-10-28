@@ -1,3 +1,5 @@
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { logger } from '../lib/logger.js';
@@ -188,7 +190,7 @@ const complaintRows = [
   createdAt,
 }));
 
-try {
+export async function seedDatabase(): Promise<void> {
   if (config.NODE_ENV === 'production') {
     throw new Error('Refusing to seed the database in production');
   }
@@ -238,14 +240,27 @@ try {
     },
     'Database seeded',
   );
-} catch (err) {
-  logger.error({ err }, 'Database seed failed');
-  process.exitCode = 1;
-} finally {
+}
+
+// Importing seedDatabase never seeds or closes the shared pool.
+if (
+  process.argv[1] &&
+  resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+) {
   try {
-    await closeDb();
+    await seedDatabase();
   } catch (err) {
-    logger.error({ err }, 'Failed to close database connections after seeding');
+    logger.error({ err }, 'Database seed failed');
     process.exitCode = 1;
+  } finally {
+    try {
+      await closeDb();
+    } catch (err) {
+      logger.error(
+        { err },
+        'Failed to close database connections after seeding',
+      );
+      process.exitCode = 1;
+    }
   }
 }

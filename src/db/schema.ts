@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  boolean,
   check,
   foreignKey,
   index,
@@ -183,6 +184,8 @@ export const agentRuns = pgTable(
       .default(sql`'[]'::jsonb`),
     stepCount: integer('step_count').notNull().default(0),
     repairs: integer('repairs').notNull().default(0),
+    retries: integer('retries').notNull().default(0),
+    usedFallbackReply: boolean('used_fallback_reply').notNull().default(false),
     inputTokens: integer('input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull().default(0),
     latencyMs: integer('latency_ms').notNull().default(0),

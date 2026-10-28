@@ -56,6 +56,8 @@ export async function runAgent(
   let model: string | null = null;
   let inputTokens = 0;
   let outputTokens = 0;
+  let retries = 0;
+  let usedFallbackReply = false;
   let error: string | null = null;
   let outcome: AgentOutcome = 'escalated';
   let reply = fallbackReply;
@@ -174,6 +176,7 @@ export async function runAgent(
     }
     outcome = 'escalated';
     reply = fallbackReply;
+    usedFallbackReply = true;
   }
 
   function repairCall(body: unknown): AssistantMessage | null {
@@ -251,6 +254,7 @@ export async function runAgent(
           { err, request_id: failure.requestID },
           'Retrying malformed agent reply once',
         );
+        retries += 1;
         // Same request, one shared retry budget for either error code.
       }
     }
@@ -258,6 +262,7 @@ export async function runAgent(
   }
 
   const extraction = await extractComplaint(complaint.body, tracked);
+  retries += extraction.attempts - 1;
   if (!extraction.ok) {
     error = `Extraction failed: ${extraction.reason}.`;
     await escalate('Could not read the complaint');
@@ -265,6 +270,7 @@ export async function runAgent(
     await escalate('Suspicious message (possible prompt injection)');
     reply =
       'Thanks for getting in touch. A member of our team will review your message and reply to you directly.';
+    usedFallbackReply = false;
   } else {
     const messages: ChatMessage[] = [
       { role: 'system', content: AGENT_SYSTEM_PROMPT },
@@ -384,6 +390,8 @@ export async function runAgent(
         steps,
         stepCount: steps.length,
         repairs: steps.filter((step) => step.repaired).length,
+        retries,
+        usedFallbackReply,
         inputTokens,
         outputTokens,
         latencyMs: Math.round(performance.now() - started),

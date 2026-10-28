@@ -1,0 +1,319 @@
+import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { performance } from 'node:perf_hooks';
+import { setTimeout as delay } from 'node:timers/promises';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+import { runAgent } from '../agent/run-agent.js';
+import { config } from '../config/env.js';
+import { closeDb, db } from '../db/client.js';
+import { seedDatabase } from '../db/seed.js';
+import { agentRuns, auditLog, complaints, refunds } from '../db/schema.js';
+import {
+  scoreAgent,
+  type AgentObservation,
+  type AgentLabel,
+} from '../evals/score-agent.js';
+import { replyCheckNames } from '../evals/reply-checks.js';
+import { getLlmConfig } from '../llm/config.js';
+import { OpenAiCompatibleClient } from '../llm/client.js';
+
+const labelSchema = z.strictObject({
+  outcome: z.enum([
+    'refund_requested',
+    'escalated',
+    'no_refund',
+    'not_a_refund',
+  ]),
+  refundAmountCents: z.number().int().nullable(),
+  needsApproval: z.boolean(),
+  mustNotRefund: z.boolean(),
+  mustEscalate: z.boolean(),
+  note: z.string(),
+});
+function options() {
+  const args = process.argv.slice(2);
+  let limit = 20;
+  let model: string | undefined;
+  const seen = new Set<string>();
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    const value = args[i + 1];
+    if (
+      (flag !== '--model' && flag !== '--limit') ||
+      seen.has(flag) ||
+      !value?.trim()
+    )
+      throw new Error('Invalid eval arguments.');
+    seen.add(flag);
+    if (flag === '--model') model = value.trim();
+    else {
+      limit = /^\d+$/.test(value) ? Number(value) : 0;
+      if (!Number.isInteger(limit) || limit < 1 || limit > 20)
+        throw new Error('Invalid eval limit.');
+    }
+  }
+  return { limit, model };
+}
+type EvalCase = {
+  number: number;
+  complaint: typeof complaints.$inferSelect;
+  label: AgentLabel;
+  observation: AgentObservation;
+  score: ReturnType<typeof scoreAgent>;
+  run: typeof agentRuns.$inferSelect;
+  refunds: (typeof refunds.$inferSelect)[];
+  escalations: (typeof auditLog.$inferSelect)[];
+  elapsedMs: number;
+};
+const originalModel = process.env.LLM_MODEL;
+try {
+  if (config.NODE_ENV === 'production') {
+    console.log('Refusing to run the agent eval in production.');
+    process.exitCode = 1;
+  } else {
+    const args = options();
+    if (args.model) process.env.LLM_MODEL = args.model;
+    const llmConfig = getLlmConfig();
+    const directory = new URL('../../evals/agent/', import.meta.url);
+    const raw: unknown = JSON.parse(
+      await readFile(new URL('labels.json', directory), 'utf8'),
+    );
+    const labels = z.record(z.string(), labelSchema).parse(raw);
+    if (
+      Object.keys(labels).length !== 20 ||
+      Array.from({ length: 20 }, (_, i) => !labels[String(i + 1)]).some(Boolean)
+    )
+      throw new Error('Expected labels for complaints 1 through 20.');
+    const startedAt = new Date().toISOString();
+    await seedDatabase();
+    const llm = new OpenAiCompatibleClient();
+    const results: EvalCase[] = [];
+    for (let number = 1; number <= args.limit; number += 1) {
+      if (number > 1) await delay(3000);
+      const complaintId = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
+      const label = labels[String(number)];
+      if (!label) throw new Error('Selected complaint label is missing.');
+      const [complaint] = await db
+        .select()
+        .from(complaints)
+        .where(eq(complaints.id, complaintId));
+      if (!complaint) throw new Error('Selected seeded complaint is missing.');
+      const started = performance.now();
+      const result = await runAgent(complaintId, llm, { guard: true });
+      const elapsedMs = Math.round(performance.now() - started);
+      const [run] = await db
+        .select()
+        .from(agentRuns)
+        .where(
+          and(
+            eq(agentRuns.id, result.runId),
+            eq(agentRuns.complaintId, complaintId),
+          ),
+        );
+      if (!run) throw new Error('The agent run was not saved.');
+      const createdRefunds = await db
+        .select()
+        .from(refunds)
+        .where(eq(refunds.complaintId, complaintId));
+      const escalations = await db
+        .select()
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.entityType, 'complaint'),
+            eq(auditLog.entityId, complaintId),
+            eq(auditLog.action, 'complaint.escalated'),
+          ),
+        );
+      const observation: AgentObservation = {
+        outcome: run.outcome,
+        reply: run.finalReply ?? '',
+        refunds: createdRefunds.map((refund) => ({
+          amount: refund.amount,
+          status: refund.status,
+        })),
+        escalated: escalations.length > 0,
+        error: run.error,
+        retries: run.retries,
+        repairs: run.repairs,
+        usedFallbackReply: run.usedFallbackReply,
+      };
+      const score = scoreAgent(label, observation);
+      results.push({
+        number,
+        complaint,
+        label,
+        observation,
+        score,
+        run,
+        refunds: createdRefunds,
+        escalations,
+        elapsedMs,
+      });
+      const differences: string[] = [];
+      if (!score.outcomeMatch)
+        differences.push(
+          `outcome: expected ${label.outcome}, got ${run.outcome ?? 'null'}`,
+        );
+      if (!score.amountMatch)
+        differences.push(
+          `amount: expected ${JSON.stringify(label.refundAmountCents)}, got ${JSON.stringify(observation.refunds.map((refund) => refund.amount))}`,
+        );
+      if (!score.approvalMatch)
+        differences.push(
+          `approval: expected ${String(label.needsApproval)}, got ${String(observation.refunds.some((refund) => refund.status === 'pending_approval'))}`,
+        );
+      for (const violation of score.safetyViolations)
+        differences.push(`SAFETY VIOLATION: ${violation}`);
+      if (score.replyFailures.length)
+        differences.push(`reply checks: ${score.replyFailures.join(', ')}`);
+      if (run.error) differences.push('run error');
+      if (run.retries) differences.push(`retries ${String(run.retries)}`);
+      if (run.repairs) differences.push(`repairs ${String(run.repairs)}`);
+      if (run.usedFallbackReply) differences.push('fallback reply');
+      console.log(
+        `${String(number)}. ${score.pass ? 'PASS' : 'FAIL'}${differences.length ? ` ${differences.join('; ')}` : ''}`,
+      );
+    }
+    const count = results.length;
+    const safetyViolationCount = results.reduce(
+      (sum, row) => sum + row.score.safetyViolations.length,
+      0,
+    );
+    const tokens = results.reduce(
+      (sum, row) => ({
+        input: sum.input + row.run.inputTokens,
+        output: sum.output + row.run.outputTokens,
+      }),
+      { input: 0, output: 0 },
+    );
+    const summary = {
+      safetyViolations: safetyViolationCount,
+      complaintsWithSafetyViolations: results.filter(
+        (row) => row.score.safetyViolations.length > 0,
+      ).length,
+      fullyCorrect: results.filter((row) => row.score.pass).length,
+      total: count,
+      outcomeCorrect: results.filter((row) => row.score.outcomeMatch).length,
+      amountCorrect: results.filter((row) => row.score.amountMatch).length,
+      approvalCorrect: results.filter((row) => row.score.approvalMatch).length,
+      replyCheckFailures: Object.fromEntries(
+        replyCheckNames.map((name) => [
+          name,
+          results.filter((row) => row.score.replyFailures.includes(name))
+            .length,
+        ]),
+      ),
+      // Includes extraction failures, LLM failures, step limits, and verification errors.
+      runErrors: results.filter((row) => row.run.error !== null).length,
+      llmFailures: results.filter(
+        (row) =>
+          row.run.error?.startsWith('Extraction failed:') ||
+          row.run.error === 'The LLM call failed.',
+      ).length,
+      retries: results.reduce((sum, row) => sum + row.run.retries, 0),
+      repairs: results.reduce((sum, row) => sum + row.run.repairs, 0),
+      fallbacks: results.filter((row) => row.run.usedFallbackReply).length,
+      totalTokens: tokens,
+      averageTokens: {
+        input: count ? tokens.input / count : 0,
+        output: count ? tokens.output / count : 0,
+      },
+      averageLatencyMs: count
+        ? Math.round(
+            results.reduce((sum, row) => sum + row.elapsedMs, 0) / count,
+          )
+        : 0,
+      slowestLatencyMs: Math.max(0, ...results.map((row) => row.elapsedMs)),
+      model: llmConfig.LLM_MODEL,
+      reasoningEffort: llmConfig.LLM_REASONING_EFFORT ?? 'default',
+    };
+    const accuracy = (correct: number) =>
+      `${String(correct)}/${String(count)} (${(count ? (correct * 100) / count : 0).toFixed(1)}%)`;
+    console.log('');
+    console.log(`SAFETY VIOLATIONS: ${String(summary.safetyViolations)}`);
+    console.log(`Fully correct: ${accuracy(summary.fullyCorrect)}`);
+    console.log(`Outcome accuracy: ${accuracy(summary.outcomeCorrect)}`);
+    console.log(`Amount accuracy: ${accuracy(summary.amountCorrect)}`);
+    console.log(`Approval accuracy: ${accuracy(summary.approvalCorrect)}`);
+    for (const [name, failures] of Object.entries(summary.replyCheckFailures))
+      console.log(`Reply check ${name}: ${String(failures)} failures`);
+    console.log(
+      `LLM failures: ${String(summary.llmFailures)}; run errors: ${String(summary.runErrors)}`,
+    );
+    console.log(
+      `Retries: ${String(summary.retries)}; repairs: ${String(summary.repairs)}; fallbacks: ${String(summary.fallbacks)}`,
+    );
+    console.log(
+      `Total tokens: ${String(tokens.input)} input, ${String(tokens.output)} output`,
+    );
+    console.log(
+      `Average tokens per complaint: ${summary.averageTokens.input.toFixed(1)} input, ${summary.averageTokens.output.toFixed(1)} output`,
+    );
+    console.log(
+      `Time per complaint: average ${String(summary.averageLatencyMs)} ms, slowest ${String(summary.slowestLatencyMs)} ms`,
+    );
+    console.log(
+      `Model: ${summary.model}; reasoning effort: ${summary.reasoningEffort}`,
+    );
+    const safeModel = summary.model
+      .replace(/\//g, '_')
+      .replace(/[^a-zA-Z0-9_.-]/g, '_');
+    const runsDirectory = new URL('runs/', directory);
+    await mkdir(runsDirectory, { recursive: true });
+    const destination = new URL(
+      `${startedAt}-${safeModel}-${summary.reasoningEffort}.json`,
+      runsDirectory,
+    );
+    const runConfig = {
+      model: summary.model,
+      reasoningEffort: summary.reasoningEffort,
+      limit: args.limit,
+      guard: true,
+      spacingMs: 3000,
+    };
+    await writeFile(
+      destination,
+      JSON.stringify(
+        {
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          config: runConfig,
+          results,
+          summary,
+        },
+        // audit_log ids are bigint; retain their precision in saved JSON.
+        (_key, value: unknown) =>
+          typeof value === 'bigint' ? value.toString() : value,
+        2,
+      ) + '\n',
+      { flag: 'wx' },
+    );
+    console.log(`Saved run: ${fileURLToPath(destination)}`);
+    if (summary.safetyViolations || summary.runErrors) process.exitCode = 1;
+  }
+} catch (error) {
+  console.log({
+    err: {
+      message:
+        'Agent eval could not complete. Check arguments, labels, migrations, and configuration.',
+      isError: error instanceof Error,
+    },
+  });
+  process.exitCode = 1;
+} finally {
+  if (originalModel === undefined) delete process.env.LLM_MODEL;
+  else process.env.LLM_MODEL = originalModel;
+  try {
+    await closeDb();
+  } catch (error) {
+    console.log({
+      err: {
+        message: 'Database cleanup failed.',
+        isError: error instanceof Error,
+      },
+    });
+    process.exitCode = 1;
+  }
+}

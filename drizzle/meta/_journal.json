@@ -22,6 +22,13 @@
       "when": 1793206671470,
       "tag": "0002_brave_havok",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793208420349,
+      "tag": "0003_silly_runaways",
+      "breakpoints": true
     }
   ]
 }

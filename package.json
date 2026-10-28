@@ -31,7 +31,8 @@
     "loom": "tsx src/scripts/loom-demo.ts",
     "extract:one": "tsx src/scripts/extract-one.ts",
     "eval:extract": "tsx src/scripts/eval-extract.ts",
-    "agent:one": "tsx src/scripts/agent-one.ts"
+    "agent:one": "tsx src/scripts/agent-one.ts",
+    "eval:agent": "tsx src/scripts/eval-agent.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",
