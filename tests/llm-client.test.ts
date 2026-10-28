@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+// Keep these mocked-client tests independent of local .env settings.
+vi.mock('node:process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:process')>()),
+  loadEnvFile: vi.fn(),
+}));
+
 const mocks = vi.hoisted(() => ({
   construct: vi.fn<(options: unknown) => void>(),
   complete: vi.fn<
