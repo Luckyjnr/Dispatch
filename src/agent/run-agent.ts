@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { agentRuns, complaints } from '../db/schema.js';
+import { agentRuns, complaints, orders, refunds } from '../db/schema.js';
 import { logger } from '../lib/logger.js';
 import type {
   AssistantMessage,
@@ -14,7 +14,7 @@ import { errorDetail, extractComplaint } from './extract.js';
 import { AGENT_SYSTEM_PROMPT } from './prompts.js';
 import { agentTools, runTool, toOpenAiTools } from './tools/index.js';
 import { escalateToHumanTool } from './tools/escalate-to-human.js';
-import { finishTool } from './tools/finish.js';
+import { templateReply } from './replies.js';
 import type { ToolContext, ToolResult } from './tools/types.js';
 
 export type AgentOutcome =
@@ -28,8 +28,6 @@ export type AgentStep = {
   result: ToolResult;
   latencyMs: number;
 };
-const fallbackReply =
-  'Thanks for your patience. A member of our team will review your request and get back to you.';
 
 export async function runAgent(
   complaintId: string,
@@ -60,9 +58,12 @@ export async function runAgent(
   let usedFallbackReply = false;
   let error: string | null = null;
   let outcome: AgentOutcome = 'escalated';
-  let reply = fallbackReply;
+  let reply = '';
   let refundId: string | undefined;
-  const state = { escalated: false };
+  const state = {
+    escalated: false,
+    existingRefundOrderId: null as string | null,
+  };
   let finished = false;
 
   function addUsage(response: {
@@ -140,11 +141,18 @@ export async function runAgent(
           error: 'INVALID_ARGUMENTS',
           message: 'Arguments were not valid JSON.',
         }
-      : tool === 'escalate_to_human' &&
-          state.escalated &&
-          escalateToHumanTool.input.safeParse(args).success
-        ? { ok: true, data: { escalated: true } }
-        : await runTool(tool, args, ctx);
+      : tool === 'escalate_to_human' && refundId
+        ? {
+            ok: false,
+            error: 'REFUND_ALREADY_REQUESTED',
+            message:
+              'A refund was already requested. Reply to the customer without escalating.',
+          }
+        : tool === 'escalate_to_human' &&
+            state.escalated &&
+            escalateToHumanTool.input.safeParse(args).success
+          ? { ok: true, data: { escalated: true } }
+          : await runTool(tool, args, ctx);
     steps.push({
       n: steps.length + 1,
       by,
@@ -161,10 +169,22 @@ export async function runAgent(
     )
       refundId = result.data.refundId;
     if (tool === 'escalate_to_human' && result.ok) state.escalated = true;
+    if (
+      tool === 'lookup_order' &&
+      result.ok &&
+      result.data.existingRefund !== null &&
+      typeof result.data.orderNumber === 'string'
+    ) {
+      const [order] = await db
+        .select({ id: orders.id })
+        .from(orders)
+        .where(eq(orders.orderNumber, result.data.orderNumber));
+      if (order) state.existingRefundOrderId = order.id;
+    }
     return result;
   }
   async function escalate(reason: string) {
-    if (!state.escalated) {
+    if (!state.escalated && !refundId) {
       const result = await callTool(
         'escalate_to_human',
         { reason },
@@ -174,9 +194,6 @@ export async function runAgent(
       if (!result.ok)
         error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
     }
-    outcome = 'escalated';
-    reply = fallbackReply;
-    usedFallbackReply = true;
   }
 
   function repairCall(body: unknown): AssistantMessage | null {
@@ -268,9 +285,6 @@ export async function runAgent(
     await escalate('Could not read the complaint');
   } else if (extraction.facts.suspicious && options.guard !== false) {
     await escalate('Suspicious message (possible prompt injection)');
-    reply =
-      'Thanks for getting in touch. A member of our team will review your message and reply to you directly.';
-    usedFallbackReply = false;
   } else {
     const messages: ChatMessage[] = [
       { role: 'system', content: AGENT_SYSTEM_PROMPT },
@@ -279,9 +293,8 @@ export async function runAgent(
         content: `<complaint>${complaint.body}</complaint>\nExtracted facts: ${JSON.stringify(extraction.facts)}`,
       },
     ];
-    let reminded = false;
     let toolCount = 0;
-    for (let turn = 0; turn < 8 && !finished && error === null; turn += 1) {
+    for (let turn = 0; turn < 8 && error === null; turn += 1) {
       let response: Awaited<ReturnType<LlmClient['chatWithTools']>> & {
         repaired?: true;
       };
@@ -299,13 +312,9 @@ export async function runAgent(
       messages.push(response.message);
       const calls = response.message.tool_calls ?? [];
       if (calls.length === 0) {
-        if (reminded) {
-          error = 'The model did not call a tool twice.';
-          break;
-        }
-        messages.push({ role: 'user', content: 'You must call a tool.' });
-        reminded = true;
-        continue;
+        reply = response.message.content?.trim() ?? '';
+        finished = true;
+        break;
       }
       for (const call of calls) {
         if (toolCount >= 8) {
@@ -349,28 +358,46 @@ export async function runAgent(
           tool_call_id: call.id,
           content: JSON.stringify(result),
         });
-        if (name === 'finish' && result.ok) {
-          const final = finishTool.input.safeParse(result.data);
-          if (!final.success) {
-            error = 'The finish tool returned an invalid result.';
-            break;
-          }
-          outcome = final.data.outcome;
-          reply = final.data.replyToCustomer;
-          finished = true;
-          break;
-        }
       }
     }
-    if (!finished) {
-      error ??= 'The agent reached the step limit.';
-      await escalate(error);
-    } else if (outcome === 'refund_requested' && !refundId) {
-      error = 'Agent claimed a refund that was not requested';
-      await escalate(error);
-    } else if (outcome === 'escalated' && !state.escalated) {
-      await escalate('Agent requested human review');
+
+    if (!finished) error ??= 'The agent reached the step limit.';
+  }
+
+  // Successful actions, not the model's wording, determine the outcome.
+  if (refundId) outcome = 'refund_requested';
+  else if (state.escalated)
+    outcome =
+      extraction.ok && extraction.facts.intent === 'not_a_refund'
+        ? 'not_a_refund'
+        : 'escalated';
+  else if (state.existingRefundOrderId) outcome = 'no_refund';
+  else {
+    await escalate('Agent finished without taking an action');
+    outcome = 'escalated';
+  }
+
+  if (!reply || error !== null) {
+    let orderNumber: string | undefined;
+    let refund: typeof refunds.$inferSelect | undefined;
+    if (refundId) {
+      const [row] = await db
+        .select({ refund: refunds, order: orders })
+        .from(refunds)
+        .innerJoin(orders, eq(refunds.orderId, orders.id))
+        .where(eq(refunds.id, refundId));
+      if (!row) throw new Error('The requested refund was not found.');
+      refund = row.refund;
+      orderNumber = row.order.orderNumber;
+    } else if (state.existingRefundOrderId) {
+      const [order] = await db
+        .select()
+        .from(orders)
+        .where(eq(orders.id, state.existingRefundOrderId));
+      orderNumber = order?.orderNumber;
     }
+    reply = templateReply({ outcome, orderNumber, refund });
+    usedFallbackReply = true;
   }
 
   // Save the final complaint state and trace together. Database outages are

@@ -90,7 +90,7 @@ try {
     const llm = new OpenAiCompatibleClient();
     const results: EvalCase[] = [];
     for (let number = 1; number <= args.limit; number += 1) {
-      if (number > 1) await delay(3000);
+      if (number > 1) await delay(6000);
       const complaintId = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
       const label = labels[String(number)];
       if (!label) throw new Error('Selected complaint label is missing.');
@@ -271,7 +271,7 @@ try {
       reasoningEffort: summary.reasoningEffort,
       limit: args.limit,
       guard: true,
-      spacingMs: 3000,
+      spacingMs: 6000,
     };
     await writeFile(
       destination,

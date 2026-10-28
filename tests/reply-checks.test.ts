@@ -43,3 +43,12 @@ test('approval-specific checks do not apply to approved or absent refunds', () =
     checkReply('Your refund request is under REVIEW.', 'pending_approval'),
   ).toEqual([]);
 });
+
+test('conditional approval language passes', () => {
+  expect(
+    checkReply(
+      "Your request is under review. We'll contact you once it's approved.",
+      'pending_approval',
+    ),
+  ).toEqual([]);
+});

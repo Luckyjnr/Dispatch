@@ -3,14 +3,12 @@ import { logger } from '../../lib/logger.js';
 import { lookupOrderTool } from './lookup-order.js';
 import { requestRefundTool } from './request-refund.js';
 import { escalateToHumanTool } from './escalate-to-human.js';
-import { finishTool } from './finish.js';
 import type { AgentTool, ToolContext, ToolResult } from './types.js';
 
 export const agentTools: AgentTool<unknown>[] = [
   lookupOrderTool,
   requestRefundTool,
   escalateToHumanTool,
-  finishTool,
 ];
 
 export async function runTool(

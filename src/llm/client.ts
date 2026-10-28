@@ -1,3 +1,8 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import type {
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletion,
+} from 'openai/resources/chat/completions';
 import { performance } from 'node:perf_hooks';
 import OpenAI from 'openai';
 import type {
@@ -37,18 +42,53 @@ export interface LlmClient {
 export class OpenAiCompatibleClient implements LlmClient {
   private sdk: OpenAI | undefined;
 
-  async completeJson(
-    input: Parameters<LlmClient['completeJson']>[0],
-  ): ReturnType<LlmClient['completeJson']> {
+  private async completion(
+    params: ChatCompletionCreateParamsNonStreaming,
+  ): Promise<ChatCompletion> {
     const config = getLlmConfig();
     this.sdk ??= new OpenAI({
       baseURL: config.LLM_BASE_URL,
       apiKey: config.LLM_API_KEY,
       timeout: 30_000,
       maxRetries: 2,
+      // Let our bounded retry-after policy own 429s. Keep SDK retries for
+      // connection errors and server failures without multiplying 429 retries.
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
+        if (response.status !== 429) return response;
+        const headers = new Headers(response.headers);
+        headers.set('x-should-retry', 'false');
+        return new Response(response.body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers,
+        });
+      },
     });
+    try {
+      return await this.sdk.chat.completions.create(params);
+    } catch (error) {
+      if (!(error instanceof OpenAI.APIError) || error.status !== 429)
+        throw error;
+      const headers: unknown = error.headers;
+      const header =
+        headers instanceof Headers
+          ? headers.get('retry-after')?.trim()
+          : undefined;
+      const seconds =
+        header && /^\d+(?:\.\d+)?$/.test(header) ? Number(header) : NaN;
+      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) throw error;
+      await delay(seconds * 1000);
+      return this.sdk.chat.completions.create(params);
+    }
+  }
+
+  async completeJson(
+    input: Parameters<LlmClient['completeJson']>[0],
+  ): ReturnType<LlmClient['completeJson']> {
+    const config = getLlmConfig();
     const started = performance.now();
-    const response = await this.sdk.chat.completions.create({
+    const response = await this.completion({
       model: config.LLM_MODEL,
       temperature: 0,
       ...(config.LLM_REASONING_EFFORT
@@ -84,19 +124,13 @@ export class OpenAiCompatibleClient implements LlmClient {
     input: Parameters<LlmClient['chatWithTools']>[0],
   ): ReturnType<LlmClient['chatWithTools']> {
     const config = getLlmConfig();
-    this.sdk ??= new OpenAI({
-      baseURL: config.LLM_BASE_URL,
-      apiKey: config.LLM_API_KEY,
-      timeout: 30_000,
-      maxRetries: 2,
-    });
     const started = performance.now();
-    const response = await this.sdk.chat.completions.create({
+    const response = await this.completion({
       model: config.LLM_MODEL,
       temperature: 0,
       messages: input.messages,
       tools: input.tools,
-      tool_choice: 'required',
+      tool_choice: 'auto',
       parallel_tool_calls: false,
       ...(config.LLM_REASONING_EFFORT
         ? { reasoning_effort: config.LLM_REASONING_EFFORT }

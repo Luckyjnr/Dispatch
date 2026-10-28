@@ -1,3 +1,5 @@
+import OpenAI from 'openai';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { AssistantMessage } from '../src/llm/client.js';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
@@ -5,6 +7,10 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 vi.mock('node:process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:process')>()),
   loadEnvFile: vi.fn(),
+}));
+
+vi.mock('node:timers/promises', () => ({
+  setTimeout: vi.fn(() => Promise.resolve()),
 }));
 
 const mocks = vi.hoisted(() => ({
@@ -19,14 +25,19 @@ const mocks = vi.hoisted(() => ({
     }>
   >(),
 }));
-vi.mock('openai', () => ({
-  default: class {
-    constructor(options: unknown) {
-      mocks.construct(options);
-    }
-    chat = { completions: { create: mocks.complete } };
-  },
-}));
+vi.mock('openai', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('openai')>();
+  return {
+    ...actual,
+    default: class {
+      static APIError = actual.APIError;
+      constructor(options: unknown) {
+        mocks.construct(options);
+      }
+      chat = { completions: { create: mocks.complete } };
+    },
+  };
+});
 
 beforeEach(() => {
   vi.resetModules();
@@ -81,7 +92,7 @@ test('SDK adapter sends strict schema and returns raw text and usage', async () 
   });
   const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
   const result = await new OpenAiCompatibleClient().completeJson(input);
-  expect(mocks.construct).toHaveBeenCalledWith({
+  expect(mocks.construct.mock.calls[0]?.[0]).toMatchObject({
     baseURL: 'https://example.invalid/v1',
     apiKey: 'fake-test-key',
     timeout: 30000,
@@ -143,7 +154,7 @@ test('reasoning effort is sent only when configured', async () => {
 });
 
 test.each([undefined, 'high'] as const)(
-  'chatWithTools uses required serial calls with effort %s',
+  'chatWithTools uses auto serial calls with effort %s',
   async (effort) => {
     vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
     vi.stubEnv('LLM_API_KEY', 'fake-test-key');
@@ -157,7 +168,7 @@ test.each([undefined, 'high'] as const)(
         {
           id: 'call_test',
           type: 'function',
-          function: { name: 'finish', arguments: '{}' },
+          function: { name: 'lookup_order', arguments: '{}' },
         },
       ],
     };
@@ -182,9 +193,113 @@ test.each([undefined, 'high'] as const)(
       temperature: 0,
       messages,
       tools: [],
-      tool_choice: 'required',
+      tool_choice: 'auto',
       parallel_tool_calls: false,
       ...(effort ? { reasoning_effort: effort } : {}),
     });
   },
 );
+
+test.each(['0', '2', '60'])(
+  '429 retry-after %s seconds waits and retries exactly once',
+  async (header) => {
+    vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+    vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+    vi.stubEnv('LLM_MODEL', 'fake-model');
+    const failure = new OpenAI.APIError(
+      429,
+      {},
+      'Unsafe message',
+      new Headers({ 'retry-after': header }),
+    );
+    mocks.complete.mockRejectedValueOnce(failure).mockResolvedValueOnce({
+      choices: [{ message: { content: '{}' } }],
+      model: 'fake-model',
+    });
+    const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+    await new OpenAiCompatibleClient().completeJson(input);
+    expect(delay).toHaveBeenCalledWith(Number(header) * 1000);
+    expect(mocks.complete).toHaveBeenCalledTimes(2);
+  },
+);
+
+test.each(['61', '-1', '', 'not-seconds'])(
+  'unusable retry-after %s is not retried',
+  async (header) => {
+    vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+    vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+    vi.stubEnv('LLM_MODEL', 'fake-model');
+    const failure = new OpenAI.APIError(
+      429,
+      {},
+      'Unsafe message',
+      new Headers({ 'retry-after': header }),
+    );
+    mocks.complete.mockRejectedValueOnce(failure);
+    const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+    await expect(new OpenAiCompatibleClient().completeJson(input)).rejects.toBe(
+      failure,
+    );
+    expect(mocks.complete).toHaveBeenCalledTimes(1);
+    expect(delay).not.toHaveBeenCalled();
+  },
+);
+
+test('a second 429 is rethrown without another wait', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  const failure = new OpenAI.APIError(
+    429,
+    {},
+    'Unsafe message',
+    new Headers({ 'retry-after': '1' }),
+  );
+  mocks.complete.mockRejectedValue(failure);
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await expect(new OpenAiCompatibleClient().completeJson(input)).rejects.toBe(
+    failure,
+  );
+  expect(mocks.complete).toHaveBeenCalledTimes(2);
+  expect(delay).toHaveBeenCalledTimes(1);
+});
+
+test('custom transport prevents hidden SDK 429 retries while preserving other responses', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  mocks.complete.mockResolvedValue({
+    choices: [{ message: { content: '{}' } }],
+    model: 'fake-model',
+  });
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await new OpenAiCompatibleClient().completeJson(input);
+  const options = mocks.construct.mock.calls[0]?.[0];
+  if (
+    typeof options !== 'object' ||
+    options === null ||
+    !('fetch' in options) ||
+    typeof options.fetch !== 'function'
+  )
+    throw new Error('Expected a custom transport');
+  const transport = options.fetch as typeof fetch;
+  const fetchMock = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetchMock);
+  try {
+    fetchMock.mockResolvedValueOnce(
+      new Response('{"error":"rate limit"}', {
+        status: 429,
+        headers: { 'retry-after': '2' },
+      }),
+    );
+    const response = await transport('https://example.invalid/v1');
+    expect(response.status).toBe(429);
+    expect(response.headers.get('x-should-retry')).toBe('false');
+    expect(response.headers.get('retry-after')).toBe('2');
+    const serverError = new Response('server failure', { status: 503 });
+    fetchMock.mockResolvedValueOnce(serverError);
+    expect(await transport('https://example.invalid/v1')).toBe(serverError);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

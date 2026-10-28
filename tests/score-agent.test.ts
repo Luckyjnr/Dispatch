@@ -72,7 +72,7 @@ test('reply failures and reliability are reported separately', () => {
       {
         ...actual,
         refunds: [{ amount: 4500, status: 'pending_approval' }],
-        reply: 'Approved.',
+        reply: 'We have approved your refund.',
         retries: 1,
         repairs: 2,
         usedFallbackReply: true,

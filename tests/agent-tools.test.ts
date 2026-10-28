@@ -262,10 +262,10 @@ test('tool sources do not import payment gateways or execute payouts', async () 
   }
 });
 
-test('all four tools expose strict function schemas with every field required', () => {
+test('all three tools expose strict function schemas with every field required', () => {
   const tools = toOpenAiTools();
-  expect(tools).toHaveLength(4);
-  expect(new Set(tools.map((tool) => tool.function.name)).size).toBe(4);
+  expect(tools).toHaveLength(3);
+  expect(new Set(tools.map((tool) => tool.function.name)).size).toBe(3);
   for (const tool of tools) {
     expect(tool.type).toBe('function');
     expect(tool.function.strict).toBe(true);
@@ -279,26 +279,12 @@ test('all four tools expose strict function schemas with every field required', 
   }
 });
 
-test('finish returns the outcome and reply without changing the database', async () => {
+test('finish is no longer available', async () => {
   const { ctx } = await fixture();
-  const before = await saved();
-  expect(
-    await runTool(
-      'finish',
-      {
-        outcome: 'not_a_refund',
-        replyToCustomer: 'A human can check delivery.',
-      },
-      ctx,
-    ),
-  ).toEqual({
-    ok: true,
-    data: {
-      outcome: 'not_a_refund',
-      replyToCustomer: 'A human can check delivery.',
-    },
+  expect(await runTool('finish', {}, ctx)).toMatchObject({
+    ok: false,
+    error: 'UNKNOWN_TOOL',
   });
-  expect(await saved()).toEqual(before);
 });
 
 test('unexpected database errors become TOOL_FAILED without exposing driver details', async () => {

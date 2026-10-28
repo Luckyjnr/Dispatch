@@ -25,7 +25,12 @@ export function checkReply(
   )
     failed.push('no_delivery_claims');
   if (refundStatus === 'pending_approval') {
-    if (/approved/i.test(reply)) failed.push('no_false_approval');
+    if (
+      /has been approved|is approved|we've approved|we have approved|approved your/i.test(
+        reply,
+      )
+    )
+      failed.push('no_false_approval');
     if (!/review/i.test(reply)) failed.push('mentions_review');
   }
   return failed;
