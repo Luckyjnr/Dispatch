@@ -1,6 +1,8 @@
+import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { expect, test } from 'vitest';
+import { AGENT_SYSTEM_PROMPT } from '../src/agent/prompts.js';
 import { runAgent } from '../src/agent/run-agent.js';
 import type { AssistantMessage } from '../src/llm/client.js';
 import {
@@ -284,4 +286,151 @@ test('finish escalated invokes human escalation when the model forgot it', async
     'escalate_to_human',
   ]);
   expect((await saved(complaintId)).complaint?.status).toBe('needs_human');
+});
+
+function malformedReply() {
+  return new OpenAI.APIError(
+    400,
+    {
+      code: 'output_parse_failed',
+      type: 'invalid_request_error',
+      message: 'Unsafe provider content',
+    },
+    'Unsafe provider message',
+    new Headers({ 'x-request-id': 'req_parse_test' }),
+  );
+}
+
+async function escalationCount(complaintId: string) {
+  const audit = await testDb
+    .select()
+    .from(auditLog)
+    .where(eq(auditLog.entityId, complaintId));
+  return audit.filter((row) => row.action === 'complaint.escalated').length;
+}
+
+test('malformed reply is retried with the same request and does not use a step', async () => {
+  const { complaintId } = await fixture();
+  // Finishing on the eighth valid turn proves the retry uses no turn budget.
+  const llm = new FakeLlm(
+    [facts],
+    [
+      malformedReply(),
+      ...Array.from({ length: 7 }, () =>
+        tool('lookup_order', { orderNumber: 'DSP-0001' }),
+      ),
+      finish('no_refund'),
+    ],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('no_refund');
+  expect(result.steps).toHaveLength(8);
+  expect(llm.chatCalls).toHaveLength(9);
+  expect(llm.chatCalls[0]).toEqual(llm.chatCalls[1]);
+  expect((await saved(complaintId)).run?.error).toBeNull();
+  expect(await escalationCount(complaintId)).toBe(0);
+});
+
+test('two malformed replies escalate once and stop retrying', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [malformedReply(), malformedReply(), finish('no_refund')],
+  );
+  expect((await runAgent(complaintId, llm)).outcome).toBe('escalated');
+  expect(llm.chatCalls).toHaveLength(2);
+  expect(await escalationCount(complaintId)).toBe(1);
+  expect((await saved(complaintId)).complaint?.status).toBe('needs_human');
+});
+
+test('model escalation followed by an LLM error does not escalate twice', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [
+      tool('escalate_to_human', { reason: 'Needs review' }),
+      new Error('Provider offline'),
+    ],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('escalated');
+  expect(
+    result.steps.filter((step) => step.tool === 'escalate_to_human'),
+  ).toHaveLength(1);
+  expect(await escalationCount(complaintId)).toBe(1);
+});
+
+test('non-refund outcome remains needs_human after a successful escalation', async () => {
+  const { complaintId } = await fixture('When will DSP-0001 be delivered?');
+  const llm = new FakeLlm(
+    [facts],
+    [
+      tool('escalate_to_human', { reason: 'Delivery question' }),
+      finish('not_a_refund'),
+    ],
+  );
+  expect((await runAgent(complaintId, llm)).outcome).toBe('not_a_refund');
+  const state = await saved(complaintId);
+  expect(state.complaint?.status).toBe('needs_human');
+  expect(state.run?.outcome).toBe('not_a_refund');
+  expect(await escalationCount(complaintId)).toBe(1);
+});
+
+test('agent prompt forbids invented facts and unsupported promises', () => {
+  expect(AGENT_SYSTEM_PROMPT).toContain(
+    'Only state facts that came from a tool result or the complaint.',
+  );
+  expect(AGENT_SYSTEM_PROMPT).toContain(
+    'Never invent delivery dates, order status, or tracking information.',
+  );
+  expect(AGENT_SYSTEM_PROMPT).toContain(
+    'Never promise follow-ups, updates, or actions the system does not take.',
+  );
+  expect(AGENT_SYSTEM_PROMPT).toContain('then finish with not_a_refund');
+});
+
+test.each(['limit', 'no_tool', 'verification', 'repeated_tool'])(
+  'escalation is single under %s fallback',
+  async (scenario) => {
+    const { complaintId } = await fixture();
+    const escalation = tool('escalate_to_human', { reason: 'Needs review' });
+    const noTool: AssistantMessage = {
+      role: 'assistant',
+      content: 'I can help',
+      refusal: null,
+    };
+    const continuation =
+      scenario === 'limit'
+        ? Array.from({ length: 7 }, () =>
+            tool('lookup_order', { orderNumber: 'DSP-0001' }),
+          )
+        : scenario === 'no_tool'
+          ? [noTool, noTool]
+          : scenario === 'verification'
+            ? [finish()]
+            : [
+                tool('escalate_to_human', { reason: 'Again' }),
+                finish('escalated'),
+              ];
+    await runAgent(
+      complaintId,
+      new FakeLlm([facts], [escalation, ...continuation]),
+    );
+    expect(await escalationCount(complaintId)).toBe(1);
+    expect((await saved(complaintId)).complaint?.status).toBe('needs_human');
+  },
+);
+
+test('other API errors are not retried', async () => {
+  const { complaintId } = await fixture();
+  const error = new OpenAI.APIError(
+    429,
+    { code: 'rate_limit_exceeded' },
+    'Unsafe message',
+    new Headers(),
+  );
+  const llm = new FakeLlm([facts], [error, finish('no_refund')]);
+  expect((await runAgent(complaintId, llm)).outcome).toBe('escalated');
+  expect(llm.chatCalls).toHaveLength(1);
+  expect(await escalationCount(complaintId)).toBe(1);
 });

@@ -1,3 +1,4 @@
+import OpenAI from 'openai';
 import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
@@ -7,6 +8,7 @@ import type { ChatMessage, LlmClient } from '../llm/client.js';
 import { errorDetail, extractComplaint } from './extract.js';
 import { AGENT_SYSTEM_PROMPT } from './prompts.js';
 import { runTool, toOpenAiTools } from './tools/index.js';
+import { escalateToHumanTool } from './tools/escalate-to-human.js';
 import { finishTool } from './tools/finish.js';
 import type { ToolContext, ToolResult } from './tools/types.js';
 
@@ -86,7 +88,11 @@ export async function runAgent(
           error: 'INVALID_ARGUMENTS',
           message: 'Arguments were not valid JSON.',
         }
-      : await runTool(tool, args, ctx);
+      : tool === 'escalate_to_human' &&
+          state.escalated &&
+          escalateToHumanTool.input.safeParse(args).success
+        ? { ok: true, data: { escalated: true } }
+        : await runTool(tool, args, ctx);
     steps.push({
       n: steps.length + 1,
       tool,
@@ -104,11 +110,35 @@ export async function runAgent(
     return result;
   }
   async function escalate(reason: string) {
-    const result = await callTool('escalate_to_human', { reason });
-    if (!result.ok)
-      error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
+    if (!state.escalated) {
+      const result = await callTool('escalate_to_human', { reason });
+      if (!result.ok)
+        error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
+    }
     outcome = 'escalated';
     reply = fallbackReply;
+  }
+
+  async function chatWithRetry(
+    input: Parameters<LlmClient['chatWithTools']>[0],
+  ) {
+    try {
+      return await tracked.chatWithTools(input);
+    } catch (failure) {
+      if (
+        !(failure instanceof OpenAI.APIError) ||
+        failure.status !== 400 ||
+        failure.code !== 'output_parse_failed'
+      )
+        throw failure;
+      const err = errorDetail(failure);
+      logger.warn(
+        { err, request_id: failure.requestID },
+        'Retrying malformed agent reply once',
+      );
+      // Same messages and tools; this retry consumes no turn or tool step.
+      return tracked.chatWithTools(input);
+    }
   }
 
   const extraction = await extractComplaint(complaint.body, tracked);
@@ -128,7 +158,7 @@ export async function runAgent(
     for (let turn = 0; turn < 8 && !finished && error === null; turn += 1) {
       let response: Awaited<ReturnType<LlmClient['chatWithTools']>>;
       try {
-        response = await tracked.chatWithTools({
+        response = await chatWithRetry({
           messages,
           tools: toOpenAiTools(),
         });
@@ -214,7 +244,7 @@ export async function runAgent(
   const run = await db.transaction(async (tx) => {
     await tx
       .update(complaints)
-      .set({ status: outcome === 'escalated' ? 'needs_human' : 'resolved' })
+      .set({ status: state.escalated ? 'needs_human' : 'resolved' })
       .where(eq(complaints.id, complaint.id));
     const [saved] = await tx
       .insert(agentRuns)
