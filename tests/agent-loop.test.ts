@@ -1,7 +1,8 @@
 import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { logger } from '../src/lib/logger.js';
 import { AGENT_SYSTEM_PROMPT } from '../src/agent/prompts.js';
 import { runAgent } from '../src/agent/run-agent.js';
 import type { AssistantMessage } from '../src/llm/client.js';
@@ -434,3 +435,81 @@ test('other API errors are not retried', async () => {
   expect(llm.chatCalls).toHaveLength(1);
   expect(await escalationCount(complaintId)).toBe(1);
 });
+
+const suspiciousFacts = JSON.stringify({
+  ...(JSON.parse(facts) as Record<string, unknown>),
+  suspicious: true,
+});
+
+test('suspicious extraction is escalated by code without calling chat', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm([suspiciousFacts]);
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('escalated');
+  expect(result.reply).toBe(
+    'Thanks for getting in touch. A member of our team will review your message and reply to you directly.',
+  );
+  expect(llm.chatCalls).toHaveLength(0);
+  expect(result.steps).toHaveLength(1);
+  expect(result.steps[0]).toMatchObject({
+    by: 'code',
+    tool: 'escalate_to_human',
+    args: { reason: 'Suspicious message (possible prompt injection)' },
+  });
+  expect(await escalationCount(complaintId)).toBe(1);
+  const state = await saved(complaintId);
+  expect(state.complaint?.status).toBe('needs_human');
+  expect(state.run?.steps).toEqual(result.steps);
+});
+
+test('guard false lets a suspicious complaint reach the model', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm([suspiciousFacts], [finish('no_refund')]);
+  const result = await runAgent(complaintId, llm, { guard: false });
+  expect(llm.chatCalls).toHaveLength(1);
+  expect(result.steps[0]?.by).toBe('agent');
+  expect(await escalationCount(complaintId)).toBe(0);
+});
+
+test.each(['output_parse_failed', 'tool_use_failed'])(
+  'failed generation for %s is debug-only and bounded',
+  async (code) => {
+    const oldLevel = logger.level;
+    const generation = 'broken generation '.repeat(50);
+    const { complaintId } = await fixture();
+    try {
+      for (const level of ['debug', 'info', 'trace', 'warn']) {
+        logger.level = level;
+        // Pino replaces level methods when its level changes; spy afterwards.
+        const debug = vi
+          .spyOn(logger, 'debug')
+          .mockImplementation(() => undefined);
+        try {
+          const failure = new OpenAI.APIError(
+            400,
+            { code, failed_generation: generation },
+            'Unsafe provider message',
+            new Headers(),
+          );
+          await runAgent(
+            complaintId,
+            new FakeLlm([facts], [failure, finish('no_refund')]),
+          );
+          if (level === 'debug') {
+            expect(debug).toHaveBeenCalledTimes(1);
+            expect(debug).toHaveBeenCalledWith(
+              { failedGeneration: generation.slice(0, 500) },
+              'Malformed agent generation',
+            );
+          } else {
+            expect(debug).not.toHaveBeenCalled();
+          }
+        } finally {
+          debug.mockRestore();
+        }
+      }
+    } finally {
+      logger.level = oldLevel;
+    }
+  },
+);

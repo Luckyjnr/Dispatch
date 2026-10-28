@@ -10,9 +10,19 @@ function dollars(cents: number): string {
 }
 
 try {
-  const number = Number(process.argv[2]);
-  if (!Number.isInteger(number) || number < 1 || number > 20) {
-    console.log('Usage: pnpm agent:one <complaint number from 1 to 20>');
+  const args = process.argv.slice(2);
+  const positional = args.filter((arg) => arg !== '--no-guard');
+  const number = Number(positional[0]);
+  if (
+    positional.length !== 1 ||
+    args.length > 2 ||
+    !Number.isInteger(number) ||
+    number < 1 ||
+    number > 20
+  ) {
+    console.log(
+      'Usage: pnpm agent:one <complaint number from 1 to 20> [--no-guard]',
+    );
     process.exitCode = 1;
   } else {
     const id = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -22,13 +32,15 @@ try {
       .where(eq(complaints.id, id));
     if (!complaint) throw new Error('The seeded complaint was not found.');
     console.log(complaint.body);
-    const result = await runAgent(id, new OpenAiCompatibleClient());
+    const result = await runAgent(id, new OpenAiCompatibleClient(), {
+      guard: !args.includes('--no-guard'),
+    });
     for (const step of result.steps) {
       const text = step.result.ok
         ? `ok${typeof step.result.data.remainingCents === 'number' ? ` remaining ${dollars(step.result.data.remainingCents)}` : ''}`
         : step.result.error;
       console.log(
-        `Step ${String(step.n)}  ${step.tool} ${JSON.stringify(step.args)}  -> ${text}`,
+        `Step ${String(step.n)} [${step.by}]  ${step.tool} ${JSON.stringify(step.args)}  -> ${text}`,
       );
     }
     const [run] = await db

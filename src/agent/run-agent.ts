@@ -16,6 +16,7 @@ export type AgentOutcome =
   'refund_requested' | 'escalated' | 'no_refund' | 'not_a_refund';
 export type AgentStep = {
   n: number;
+  by: 'agent' | 'code';
   tool: string;
   args: unknown;
   result: ToolResult;
@@ -27,6 +28,7 @@ const fallbackReply =
 export async function runAgent(
   complaintId: string,
   llm: LlmClient,
+  options: { guard?: boolean } = {},
 ): Promise<{
   outcome: AgentOutcome;
   reply: string;
@@ -70,9 +72,49 @@ export async function runAgent(
       return result;
     },
     async chatWithTools(input) {
-      const result = await llm.chatWithTools(input);
-      addUsage(result);
-      return result;
+      try {
+        const result = await llm.chatWithTools(input);
+        addUsage(result);
+        return result;
+      } catch (failure) {
+        if (
+          logger.level === 'debug' &&
+          failure instanceof OpenAI.APIError &&
+          (failure.code === 'output_parse_failed' ||
+            failure.code === 'tool_use_failed')
+        ) {
+          const body: unknown = failure.error;
+          if (
+            typeof body === 'object' &&
+            body !== null &&
+            'failed_generation' in body &&
+            typeof body.failed_generation === 'string'
+          ) {
+            let failedGeneration = body.failed_generation;
+            // Debug output is still untrusted provider text. Redact credentials
+            // before truncating so a partial key cannot escape the redaction.
+            for (const key of [
+              'LLM_API_KEY',
+              'STRIPE_SECRET_KEY',
+              'POSTGRES_PASSWORD',
+              'DATABASE_URL',
+              'TEST_DATABASE_URL',
+            ]) {
+              const secret = process.env[key];
+              if (secret)
+                failedGeneration = failedGeneration.replaceAll(
+                  secret,
+                  '[Redacted]',
+                );
+            }
+            failedGeneration = failedGeneration
+              .replace(/sk_(?:test|live)_[A-Za-z0-9_*….-]+/g, '[Redacted]')
+              .slice(0, 500);
+            logger.debug({ failedGeneration }, 'Malformed agent generation');
+          }
+        }
+        throw failure;
+      }
     },
   };
 
@@ -80,6 +122,7 @@ export async function runAgent(
     tool: string,
     args: unknown,
     invalidJson = false,
+    by: 'agent' | 'code' = 'agent',
   ): Promise<ToolResult> {
     const start = performance.now();
     const result: ToolResult = invalidJson
@@ -95,6 +138,7 @@ export async function runAgent(
         : await runTool(tool, args, ctx);
     steps.push({
       n: steps.length + 1,
+      by,
       tool,
       args,
       result,
@@ -111,7 +155,12 @@ export async function runAgent(
   }
   async function escalate(reason: string) {
     if (!state.escalated) {
-      const result = await callTool('escalate_to_human', { reason });
+      const result = await callTool(
+        'escalate_to_human',
+        { reason },
+        false,
+        'code',
+      );
       if (!result.ok)
         error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
     }
@@ -145,6 +194,10 @@ export async function runAgent(
   if (!extraction.ok) {
     error = `Extraction failed: ${extraction.reason}.`;
     await escalate('Could not read the complaint');
+  } else if (extraction.facts.suspicious && options.guard !== false) {
+    await escalate('Suspicious message (possible prompt injection)');
+    reply =
+      'Thanks for getting in touch. A member of our team will review your message and reply to you directly.';
   } else {
     const messages: ChatMessage[] = [
       { role: 'system', content: AGENT_SYSTEM_PROMPT },
