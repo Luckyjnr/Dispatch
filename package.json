@@ -25,7 +25,7 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "stripe:sync": "tsx src/scripts/stripe-sync.ts",
-    "db:reset": "pnpm db:seed && pnpm stripe:sync",
+    "db:reset": "pnpm db:migrate && pnpm db:seed && pnpm stripe:sync",
     "demo:race": "tsx src/scripts/demo-race.ts",
     "refunds:sweep": "tsx src/scripts/refunds-sweep.ts",
     "loom": "tsx src/scripts/loom-demo.ts",
