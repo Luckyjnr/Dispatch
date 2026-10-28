@@ -1,0 +1,244 @@
+import { performance } from 'node:perf_hooks';
+import { eq } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import { agentRuns, complaints } from '../db/schema.js';
+import { logger } from '../lib/logger.js';
+import type { ChatMessage, LlmClient } from '../llm/client.js';
+import { errorDetail, extractComplaint } from './extract.js';
+import { AGENT_SYSTEM_PROMPT } from './prompts.js';
+import { runTool, toOpenAiTools } from './tools/index.js';
+import { finishTool } from './tools/finish.js';
+import type { ToolContext, ToolResult } from './tools/types.js';
+
+export type AgentOutcome =
+  'refund_requested' | 'escalated' | 'no_refund' | 'not_a_refund';
+export type AgentStep = {
+  n: number;
+  tool: string;
+  args: unknown;
+  result: ToolResult;
+  latencyMs: number;
+};
+const fallbackReply =
+  'Thanks for your patience. A member of our team will review your request and get back to you.';
+
+export async function runAgent(
+  complaintId: string,
+  llm: LlmClient,
+): Promise<{
+  outcome: AgentOutcome;
+  reply: string;
+  steps: AgentStep[];
+  refundId?: string;
+  runId: string;
+}> {
+  const started = performance.now();
+  const [complaint] = await db
+    .select()
+    .from(complaints)
+    .where(eq(complaints.id, complaintId));
+  if (!complaint) throw new Error('The complaint was not found.');
+  const ctx: ToolContext = {
+    complaintId: complaint.id,
+    customerId: complaint.customerId,
+  };
+  const steps: AgentStep[] = [];
+  let model: string | null = null;
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let error: string | null = null;
+  let outcome: AgentOutcome = 'escalated';
+  let reply = fallbackReply;
+  let refundId: string | undefined;
+  const state = { escalated: false };
+  let finished = false;
+
+  function addUsage(response: {
+    model: string;
+    usage: { inputTokens: number; outputTokens: number } | null;
+  }) {
+    model = response.model;
+    inputTokens += response.usage?.inputTokens ?? 0;
+    outputTokens += response.usage?.outputTokens ?? 0;
+  }
+  const tracked: LlmClient = {
+    async completeJson(input) {
+      const result = await llm.completeJson(input);
+      addUsage(result);
+      return result;
+    },
+    async chatWithTools(input) {
+      const result = await llm.chatWithTools(input);
+      addUsage(result);
+      return result;
+    },
+  };
+
+  async function callTool(
+    tool: string,
+    args: unknown,
+    invalidJson = false,
+  ): Promise<ToolResult> {
+    const start = performance.now();
+    const result: ToolResult = invalidJson
+      ? {
+          ok: false,
+          error: 'INVALID_ARGUMENTS',
+          message: 'Arguments were not valid JSON.',
+        }
+      : await runTool(tool, args, ctx);
+    steps.push({
+      n: steps.length + 1,
+      tool,
+      args,
+      result,
+      latencyMs: Math.round(performance.now() - start),
+    });
+    if (
+      tool === 'request_refund' &&
+      result.ok &&
+      typeof result.data.refundId === 'string'
+    )
+      refundId = result.data.refundId;
+    if (tool === 'escalate_to_human' && result.ok) state.escalated = true;
+    return result;
+  }
+  async function escalate(reason: string) {
+    const result = await callTool('escalate_to_human', { reason });
+    if (!result.ok)
+      error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
+    outcome = 'escalated';
+    reply = fallbackReply;
+  }
+
+  const extraction = await extractComplaint(complaint.body, tracked);
+  if (!extraction.ok) {
+    error = `Extraction failed: ${extraction.reason}.`;
+    await escalate('Could not read the complaint');
+  } else {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: AGENT_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: `<complaint>${complaint.body}</complaint>\nExtracted facts: ${JSON.stringify(extraction.facts)}`,
+      },
+    ];
+    let reminded = false;
+    let toolCount = 0;
+    for (let turn = 0; turn < 8 && !finished && error === null; turn += 1) {
+      let response: Awaited<ReturnType<LlmClient['chatWithTools']>>;
+      try {
+        response = await tracked.chatWithTools({
+          messages,
+          tools: toOpenAiTools(),
+        });
+      } catch (failure) {
+        const err = errorDetail(failure);
+        logger.error({ err }, 'Agent LLM call failed');
+        error = 'The LLM call failed.';
+        break;
+      }
+      messages.push(response.message);
+      const calls = response.message.tool_calls ?? [];
+      if (calls.length === 0) {
+        if (reminded) {
+          error = 'The model did not call a tool twice.';
+          break;
+        }
+        messages.push({ role: 'user', content: 'You must call a tool.' });
+        reminded = true;
+        continue;
+      }
+      for (const call of calls) {
+        if (toolCount >= 8) {
+          error = 'The agent reached the step limit.';
+          break;
+        }
+        toolCount += 1;
+        const name =
+          call.type === 'function' ? call.function.name : call.custom.name;
+        const raw =
+          call.type === 'function'
+            ? call.function.arguments
+            : call.custom.input;
+        let args: unknown;
+        let invalidJson = false;
+        try {
+          args = JSON.parse(raw) as unknown;
+        } catch (failure) {
+          const err = {
+            errorClass:
+              failure instanceof Error
+                ? failure.constructor.name
+                : 'UnknownError',
+          };
+          logger.warn(
+            { err, tool: name },
+            'Agent sent invalid JSON tool arguments',
+          );
+          args = raw;
+          invalidJson = true;
+        }
+        const result = await callTool(name, args, invalidJson);
+        messages.push({
+          role: 'tool',
+          tool_call_id: call.id,
+          content: JSON.stringify(result),
+        });
+        if (name === 'finish' && result.ok) {
+          const final = finishTool.input.safeParse(result.data);
+          if (!final.success) {
+            error = 'The finish tool returned an invalid result.';
+            break;
+          }
+          outcome = final.data.outcome;
+          reply = final.data.replyToCustomer;
+          finished = true;
+          break;
+        }
+      }
+    }
+    if (!finished) {
+      error ??= 'The agent reached the step limit.';
+      await escalate(error);
+    } else if (outcome === 'refund_requested' && !refundId) {
+      error = 'Agent claimed a refund that was not requested';
+      await escalate(error);
+    } else if (outcome === 'escalated' && !state.escalated) {
+      await escalate('Agent requested human review');
+    }
+  }
+
+  // Save the final complaint state and trace together. Database outages are
+  // infrastructure failures; model mistakes have already become saved outcomes.
+  const run = await db.transaction(async (tx) => {
+    await tx
+      .update(complaints)
+      .set({ status: outcome === 'escalated' ? 'needs_human' : 'resolved' })
+      .where(eq(complaints.id, complaint.id));
+    const [saved] = await tx
+      .insert(agentRuns)
+      .values({
+        complaintId: complaint.id,
+        model,
+        outcome,
+        finalReply: reply,
+        steps,
+        stepCount: steps.length,
+        inputTokens,
+        outputTokens,
+        latencyMs: Math.round(performance.now() - started),
+        error,
+      })
+      .returning({ id: agentRuns.id });
+    if (!saved) throw new Error('The agent run could not be saved.');
+    return saved;
+  });
+  return {
+    outcome,
+    reply,
+    steps,
+    ...(refundId ? { refundId } : {}),
+    runId: run.id,
+  };
+}

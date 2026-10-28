@@ -169,3 +169,32 @@ export const auditLog = pgTable(
     ),
   ],
 );
+
+export const agentRuns = pgTable(
+  'agent_runs',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    complaintId: uuid('complaint_id').notNull(),
+    model: text('model'),
+    outcome: text('outcome'),
+    finalReply: text('final_reply'),
+    steps: jsonb('steps')
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    stepCount: integer('step_count').notNull().default(0),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    latencyMs: integer('latency_ms').notNull().default(0),
+    error: text('error'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'agent_runs_pkey', columns: [table.id] }),
+    foreignKey({
+      name: 'agent_runs_complaint_id_fkey',
+      columns: [table.complaintId],
+      foreignColumns: [complaints.id],
+    }),
+    index('agent_runs_complaint_id_idx').on(table.complaintId),
+  ],
+);

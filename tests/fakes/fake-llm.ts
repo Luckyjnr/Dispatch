@@ -1,9 +1,31 @@
-import type { LlmClient } from '../../src/llm/client.js';
+import type { LlmClient, AssistantMessage } from '../../src/llm/client.js';
 
 type Completion = Awaited<ReturnType<LlmClient['completeJson']>>;
 export class FakeLlm implements LlmClient {
   readonly calls: Parameters<LlmClient['completeJson']>[0][] = [];
-  constructor(private readonly responses: (string | Error | Completion)[]) {}
+  readonly chatCalls: Parameters<LlmClient['chatWithTools']>[0][] = [];
+  constructor(
+    private readonly responses: (string | Error | Completion)[],
+    private readonly messages: (AssistantMessage | Error)[] = [],
+  ) {}
+
+  chatWithTools(
+    input: Parameters<LlmClient['chatWithTools']>[0],
+  ): ReturnType<LlmClient['chatWithTools']> {
+    this.chatCalls.push(structuredClone(input));
+    const message = this.messages[this.chatCalls.length - 1];
+    if (!message)
+      return Promise.reject(
+        new Error('No scripted assistant message configured'),
+      );
+    if (message instanceof Error) return Promise.reject(message);
+    return Promise.resolve({
+      message,
+      model: 'fake-model',
+      usage: { inputTokens: 10, outputTokens: 15 },
+      latencyMs: 5,
+    });
+  }
 
   completeJson(
     input: Parameters<LlmClient['completeJson']>[0],

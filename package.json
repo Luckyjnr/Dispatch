@@ -30,7 +30,8 @@
     "refunds:sweep": "tsx src/scripts/refunds-sweep.ts",
     "loom": "tsx src/scripts/loom-demo.ts",
     "extract:one": "tsx src/scripts/extract-one.ts",
-    "eval:extract": "tsx src/scripts/eval-extract.ts"
+    "eval:extract": "tsx src/scripts/eval-extract.ts",
+    "agent:one": "tsx src/scripts/agent-one.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

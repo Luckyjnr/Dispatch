@@ -8,6 +8,13 @@
       "when": 1792667203395,
       "tag": "0000_oval_talon",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1793204185318,
+      "tag": "0001_special_otto_octavius",
+      "breakpoints": true
     }
   ]
 }

@@ -1,3 +1,4 @@
+import type { AssistantMessage } from '../src/llm/client.js';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 // Keep these mocked-client tests independent of local .env settings.
@@ -10,7 +11,9 @@ const mocks = vi.hoisted(() => ({
   construct: vi.fn<(options: unknown) => void>(),
   complete: vi.fn<
     (...args: unknown[]) => Promise<{
-      choices: { message: { content: string | null } }[];
+      choices: {
+        message: Partial<AssistantMessage> & { content: string | null };
+      }[];
       model: string;
       usage?: { prompt_tokens: number; completion_tokens: number };
     }>
@@ -138,3 +141,50 @@ test('reasoning effort is sent only when configured', async () => {
     expect.objectContaining({ reasoning_effort: 'low' }),
   );
 });
+
+test.each([undefined, 'high'] as const)(
+  'chatWithTools uses required serial calls with effort %s',
+  async (effort) => {
+    vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+    vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+    vi.stubEnv('LLM_MODEL', 'fake-model');
+    vi.stubEnv('LLM_REASONING_EFFORT', effort);
+    const message: AssistantMessage = {
+      role: 'assistant',
+      content: null,
+      refusal: null,
+      tool_calls: [
+        {
+          id: 'call_test',
+          type: 'function',
+          function: { name: 'finish', arguments: '{}' },
+        },
+      ],
+    };
+    mocks.complete.mockResolvedValue({
+      choices: [{ message }],
+      model: 'fake-model',
+      usage: { prompt_tokens: 3, completion_tokens: 4 },
+    });
+    const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+    const messages = [{ role: 'user' as const, content: 'Help with my order' }];
+    const result = await new OpenAiCompatibleClient().chatWithTools({
+      messages,
+      tools: [],
+    });
+    expect(result).toMatchObject({
+      message,
+      model: 'fake-model',
+      usage: { inputTokens: 3, outputTokens: 4 },
+    });
+    expect(mocks.complete).toHaveBeenCalledWith({
+      model: 'fake-model',
+      temperature: 0,
+      messages,
+      tools: [],
+      tool_choice: 'required',
+      parallel_tool_calls: false,
+      ...(effort ? { reasoning_effort: effort } : {}),
+    });
+  },
+);

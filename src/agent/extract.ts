@@ -17,7 +17,7 @@ export type ExtractionErrorDetail = {
   errorClass?: string;
 };
 
-function errorDetail(error: unknown): ExtractionErrorDetail {
+export function errorDetail(error: unknown): ExtractionErrorDetail {
   if (!(error instanceof OpenAI.APIError)) return {};
   const status: unknown = error.status;
   return {

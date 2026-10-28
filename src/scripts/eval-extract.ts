@@ -121,6 +121,7 @@ try {
   // Throttle every completeJson call, including the extractor's retry. SDK
   // transport retries retain their own bounded retry/backoff policy.
   const trackedClient: LlmClient = {
+    chatWithTools: (input) => realClient.chatWithTools(input),
     async completeJson(input) {
       if (lastFinished !== undefined) {
         await delay(Math.max(0, 2500 - (performance.now() - lastFinished)));

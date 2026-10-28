@@ -197,7 +197,7 @@ try {
     // Explicit table list avoids clearing migration history or unrelated tables.
     // TRUNCATE and inserts roll back together if any seed operation fails.
     await tx.execute(
-      sql`TRUNCATE TABLE refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
+      sql`TRUNCATE TABLE agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
     );
     await tx.insert(customers).values(customerRows);
     await tx.insert(orders).values(orderRows);
