@@ -1,13 +1,18 @@
 import OpenAI from 'openai';
+import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { agentRuns, complaints } from '../db/schema.js';
 import { logger } from '../lib/logger.js';
-import type { ChatMessage, LlmClient } from '../llm/client.js';
+import type {
+  AssistantMessage,
+  ChatMessage,
+  LlmClient,
+} from '../llm/client.js';
 import { errorDetail, extractComplaint } from './extract.js';
 import { AGENT_SYSTEM_PROMPT } from './prompts.js';
-import { runTool, toOpenAiTools } from './tools/index.js';
+import { agentTools, runTool, toOpenAiTools } from './tools/index.js';
 import { escalateToHumanTool } from './tools/escalate-to-human.js';
 import { finishTool } from './tools/finish.js';
 import type { ToolContext, ToolResult } from './tools/types.js';
@@ -17,6 +22,7 @@ export type AgentOutcome =
 export type AgentStep = {
   n: number;
   by: 'agent' | 'code';
+  repaired?: true;
   tool: string;
   args: unknown;
   result: ToolResult;
@@ -123,6 +129,7 @@ export async function runAgent(
     args: unknown,
     invalidJson = false,
     by: 'agent' | 'code' = 'agent',
+    repaired = false,
   ): Promise<ToolResult> {
     const start = performance.now();
     const result: ToolResult = invalidJson
@@ -139,6 +146,7 @@ export async function runAgent(
     steps.push({
       n: steps.length + 1,
       by,
+      ...(repaired ? { repaired: true as const } : {}),
       tool,
       args,
       result,
@@ -168,26 +176,85 @@ export async function runAgent(
     reply = fallbackReply;
   }
 
+  function repairCall(body: unknown): AssistantMessage | null {
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('failed_generation' in body) ||
+      typeof body.failed_generation !== 'string'
+    )
+      return null;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(body.failed_generation) as unknown;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      return null;
+    }
+    if (
+      typeof parsed !== 'object' ||
+      parsed === null ||
+      Array.isArray(parsed) ||
+      !('name' in parsed) ||
+      typeof parsed.name !== 'string' ||
+      !('arguments' in parsed) ||
+      typeof parsed.arguments !== 'object' ||
+      parsed.arguments === null ||
+      Array.isArray(parsed.arguments)
+    )
+      return null;
+    const name = /^([a-z_]+)<\|[a-z_]+\|>[a-z_]*$/.exec(parsed.name)?.[1];
+    if (!name || !agentTools.some((tool) => tool.name === name)) return null;
+    logger.warn({ tool: name }, 'Repaired leaked format marker in tool name');
+    return {
+      role: 'assistant',
+      content: null,
+      refusal: null,
+      tool_calls: [
+        {
+          id: `call_repaired_${randomUUID()}`,
+          type: 'function',
+          function: { name, arguments: JSON.stringify(parsed.arguments) },
+        },
+      ],
+    };
+  }
+
   async function chatWithRetry(
     input: Parameters<LlmClient['chatWithTools']>[0],
-  ) {
-    try {
-      return await tracked.chatWithTools(input);
-    } catch (failure) {
-      if (
-        !(failure instanceof OpenAI.APIError) ||
-        failure.status !== 400 ||
-        failure.code !== 'output_parse_failed'
-      )
-        throw failure;
-      const err = errorDetail(failure);
-      logger.warn(
-        { err, request_id: failure.requestID },
-        'Retrying malformed agent reply once',
-      );
-      // Same messages and tools; this retry consumes no turn or tool step.
-      return tracked.chatWithTools(input);
+  ): Promise<
+    Awaited<ReturnType<LlmClient['chatWithTools']>> & { repaired?: true }
+  > {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const start = performance.now();
+      try {
+        return await tracked.chatWithTools(input);
+      } catch (failure) {
+        if (
+          !(failure instanceof OpenAI.APIError) ||
+          (failure.code !== 'output_parse_failed' &&
+            failure.code !== 'tool_use_failed')
+        )
+          throw failure;
+        const message = repairCall(failure.error);
+        if (message)
+          return {
+            message,
+            model: model ?? 'unknown',
+            usage: null,
+            latencyMs: Math.round(performance.now() - start),
+            repaired: true,
+          };
+        if (attempt === 1) throw failure;
+        const err = errorDetail(failure);
+        logger.warn(
+          { err, request_id: failure.requestID },
+          'Retrying malformed agent reply once',
+        );
+        // Same request, one shared retry budget for either error code.
+      }
     }
+    throw new Error('The agent reply could not be read.');
   }
 
   const extraction = await extractComplaint(complaint.body, tracked);
@@ -209,7 +276,9 @@ export async function runAgent(
     let reminded = false;
     let toolCount = 0;
     for (let turn = 0; turn < 8 && !finished && error === null; turn += 1) {
-      let response: Awaited<ReturnType<LlmClient['chatWithTools']>>;
+      let response: Awaited<ReturnType<LlmClient['chatWithTools']>> & {
+        repaired?: true;
+      };
       try {
         response = await chatWithRetry({
           messages,
@@ -262,7 +331,13 @@ export async function runAgent(
           args = raw;
           invalidJson = true;
         }
-        const result = await callTool(name, args, invalidJson);
+        const result = await callTool(
+          name,
+          args,
+          invalidJson,
+          'agent',
+          response.repaired === true,
+        );
         messages.push({
           role: 'tool',
           tool_call_id: call.id,
@@ -308,6 +383,7 @@ export async function runAgent(
         finalReply: reply,
         steps,
         stepCount: steps.length,
+        repairs: steps.filter((step) => step.repaired).length,
         inputTokens,
         outputTokens,
         latencyMs: Math.round(performance.now() - started),

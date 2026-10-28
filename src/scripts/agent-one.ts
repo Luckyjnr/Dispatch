@@ -47,6 +47,7 @@ try {
       .select()
       .from(agentRuns)
       .where(eq(agentRuns.id, result.runId));
+    if (run && run.repairs > 0) console.log(`Repairs: ${String(run.repairs)}`);
     console.log(`Outcome: ${result.outcome}`);
     console.log(result.reply);
     console.log(

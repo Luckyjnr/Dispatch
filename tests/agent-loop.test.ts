@@ -513,3 +513,165 @@ test.each(['output_parse_failed', 'tool_use_failed'])(
     }
   },
 );
+
+function leakedGeneration(value: unknown, code = 'tool_use_failed') {
+  return new OpenAI.APIError(
+    400,
+    {
+      code,
+      failed_generation:
+        typeof value === 'string' ? value : JSON.stringify(value),
+    },
+    'Unsafe provider message',
+    new Headers(),
+  );
+}
+
+test('known leaked marker is repaired before retry and finishes with a repair trace', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [
+      leakedGeneration({
+        name: 'finish<|channel|>commentary',
+        arguments: { outcome: 'no_refund', replyToCustomer: politeReply },
+      }),
+    ],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('no_refund');
+  expect(result.steps).toHaveLength(1);
+  expect(result.steps[0]).toMatchObject({
+    tool: 'finish',
+    repaired: true,
+    by: 'agent',
+  });
+  expect(llm.chatCalls).toHaveLength(1);
+  expect((await saved(complaintId)).run?.repairs).toBe(1);
+});
+
+test('unknown base names are never repaired and fail after the shared retry', async () => {
+  const { complaintId } = await fixture();
+  const failure = leakedGeneration({
+    name: 'pay_everyone<|channel|>commentary',
+    arguments: {},
+  });
+  const llm = new FakeLlm([facts], [failure, failure]);
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('escalated');
+  expect(llm.chatCalls).toHaveLength(2);
+  expect((await saved(complaintId)).run?.repairs).toBe(0);
+});
+
+test('non-JSON failed generations are not repaired', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [leakedGeneration('not JSON'), leakedGeneration('not JSON')],
+  );
+  expect((await runAgent(complaintId, llm)).outcome).toBe('escalated');
+  expect(llm.chatCalls).toHaveLength(2);
+  expect((await saved(complaintId)).run?.repairs).toBe(0);
+});
+
+test('repaired arguments are unchanged and validated, with a valid tool transcript', async () => {
+  const { complaintId } = await fixture();
+  const args = {
+    outcome: 'no_refund',
+    replyToCustomer: 123,
+    customerId: 'not-allowed',
+  };
+  const llm = new FakeLlm(
+    [facts],
+    [
+      leakedGeneration({
+        name: 'finish<|channel|>commentary',
+        arguments: args,
+      }),
+      finish('no_refund'),
+    ],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('no_refund');
+  expect(result.steps[0]).toMatchObject({
+    args,
+    repaired: true,
+    result: { ok: false, error: 'INVALID_ARGUMENTS' },
+  });
+  const messages = llm.chatCalls[1]?.messages;
+  const assistant = messages?.find((message) => message.role === 'assistant');
+  expect(assistant?.tool_calls?.[0]).toMatchObject({
+    type: 'function',
+    function: { name: 'finish', arguments: JSON.stringify(args) },
+  });
+  const callId = assistant?.tool_calls?.[0]?.id;
+  expect(messages).toContainEqual({
+    role: 'tool',
+    tool_call_id: callId,
+    content: JSON.stringify(result.steps[0]?.result),
+  });
+  expect((await saved(complaintId)).run?.repairs).toBe(1);
+});
+
+test('tool_use_failed retries once and a normal reply completes', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [
+      new OpenAI.APIError(
+        400,
+        { code: 'tool_use_failed' },
+        'Unsafe message',
+        new Headers(),
+      ),
+      finish('no_refund'),
+    ],
+  );
+  expect((await runAgent(complaintId, llm)).outcome).toBe('no_refund');
+  expect(llm.chatCalls).toHaveLength(2);
+  expect(llm.chatCalls[0]).toEqual(llm.chatCalls[1]);
+  expect((await saved(complaintId)).run?.repairs).toBe(0);
+});
+
+test.each([
+  { name: 'finish', arguments: {} },
+  { name: 'finish<|channel|>commentary trailing', arguments: {} },
+  { name: 'finish<|channel|>commentary', arguments: '{"outcome":"no_refund"}' },
+  { name: 'finish<|channel|>commentary', arguments: [] },
+  { name: 'finish<|channel|>commentary', arguments: null },
+])(
+  'only exact marker names and object arguments are eligible for repair',
+  async (generation) => {
+    const { complaintId } = await fixture();
+    const llm = new FakeLlm(
+      [facts],
+      [leakedGeneration(generation), finish('no_refund')],
+    );
+    const result = await runAgent(complaintId, llm);
+    expect(result.outcome).toBe('no_refund');
+    expect(result.steps[0]?.repaired).toBeUndefined();
+    expect(llm.chatCalls).toHaveLength(2);
+  },
+);
+
+test('repair is also attempted on the single retry and on output_parse_failed', async () => {
+  const { complaintId } = await fixture();
+  const llm = new FakeLlm(
+    [facts],
+    [
+      leakedGeneration('bad JSON'),
+      leakedGeneration(
+        {
+          name: 'finish<|channel|>commentary',
+          arguments: { outcome: 'no_refund', replyToCustomer: politeReply },
+        },
+        'output_parse_failed',
+      ),
+    ],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('no_refund');
+  expect(llm.chatCalls).toHaveLength(2);
+  expect(result.steps[0]?.repaired).toBe(true);
+  expect((await saved(complaintId)).run?.repairs).toBe(1);
+});
