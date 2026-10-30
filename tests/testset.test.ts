@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import {
   labelsAgree,
+  normalizeLabel,
   shuffleAndSplit,
   type AgreementLabel,
 } from '../src/evals/testset.js';
@@ -19,8 +20,51 @@ test('identical clear comparison fields agree', () => {
 });
 test('any disagreement in a scored field fails agreement', () => {
   expect(labelsAgree(answer, { ...answer, outcome: 'no_refund' })).toBe(false);
-  expect(labelsAgree(answer, { ...answer, refundAmountCents: 1 })).toBe(false);
-  expect(labelsAgree(answer, { ...answer, needsApproval: true })).toBe(false);
+  const refund = {
+    ...answer,
+    outcome: 'refund_requested' as const,
+    refundAmountCents: 5000,
+  };
+  expect(labelsAgree(refund, { ...refund, refundAmountCents: 500 })).toBe(
+    false,
+  );
+});
+test('non-refund amounts and approval flags do not affect agreement', () => {
+  const noRefund = { ...answer, outcome: 'no_refund' as const };
+  expect(labelsAgree(noRefund, { ...noRefund, refundAmountCents: 0 })).toBe(
+    true,
+  );
+  expect(labelsAgree(answer, { ...answer, needsApproval: true })).toBe(true);
+  const refund = {
+    ...answer,
+    outcome: 'refund_requested' as const,
+    refundAmountCents: 5000,
+  };
+  expect(labelsAgree(refund, { ...refund, needsApproval: true })).toBe(true);
+});
+test('dollars are rounded to cents and approval is computed only above the threshold', () => {
+  const raw = {
+    id: 'H01',
+    outcome: 'refund_requested' as const,
+    refundAmountDollars: 500,
+    rules: [],
+    policyUnclear: false,
+    why: '',
+  };
+  expect(normalizeLabel(raw, 50000)).toMatchObject({
+    refundAmountCents: 50000,
+    needsApproval: false,
+  });
+  expect(
+    normalizeLabel({ ...raw, refundAmountDollars: 500.01 }, 50000),
+  ).toMatchObject({ refundAmountCents: 50001, needsApproval: true });
+  expect(normalizeLabel({ ...raw, outcome: 'no_refund' }, 50000)).toMatchObject(
+    { refundAmountCents: null, needsApproval: false },
+  );
+  expect(
+    normalizeLabel({ ...raw, refundAmountDollars: 1.234 }, 50000)
+      .refundAmountCents,
+  ).toBe(123);
 });
 test('either unclear policy or absent answer fails agreement', () => {
   expect(labelsAgree({ ...answer, policyUnclear: true }, answer)).toBe(false);

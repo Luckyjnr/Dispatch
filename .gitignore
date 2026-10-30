@@ -12,3 +12,4 @@ evals/extract/runs/
 evals/agent/runs/
 evals/.testset-progress.json
 evals/.testset-progress.json.tmp
+evals/.testset-writer.json

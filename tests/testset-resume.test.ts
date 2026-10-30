@@ -43,3 +43,13 @@ test('policy changes invalidate every stage', () => {
     labellerB: false,
   });
 });
+test('relabel keeps writer cases despite policy changes but drops both labellers', () => {
+  expect(resumeStages(config, config, false, true)).toEqual({
+    writer: true,
+    labellerA: false,
+    labellerB: false,
+  });
+  expect(
+    resumeStages(config, { ...config, writer: 'other' }, false, true).writer,
+  ).toBe(false);
+});

@@ -22,14 +22,38 @@ export const generatedLabelSchema = z.strictObject({
     'not_a_refund',
     'escalated',
   ]),
-  refundAmountCents: z.number().int().nullable(),
-  needsApproval: z.boolean(),
+  refundAmountDollars: z.number().nonnegative().nullable(),
   rules: z.array(z.string()),
   policyUnclear: z.boolean(),
   why: z.string(),
 });
 export type GeneratedCase = z.infer<typeof generatedCaseSchema>;
-export type GeneratedLabel = z.infer<typeof generatedLabelSchema>;
+export const storedLabelSchema = generatedLabelSchema
+  .omit({ refundAmountDollars: true })
+  .extend({
+    refundAmountCents: z.number().int().nonnegative().nullable(),
+    needsApproval: z.boolean(),
+  });
+export type GeneratedLabel = z.infer<typeof storedLabelSchema>;
+
+export function normalizeLabel(
+  label: z.infer<typeof generatedLabelSchema>,
+  approvalThresholdCents: number,
+): GeneratedLabel {
+  const { refundAmountDollars, ...rest } = label;
+  const refundAmountCents =
+    label.outcome === 'refund_requested' && refundAmountDollars !== null
+      ? Math.round(refundAmountDollars * 100)
+      : null;
+  return {
+    ...rest,
+    refundAmountCents,
+    needsApproval:
+      label.outcome === 'refund_requested' &&
+      refundAmountCents !== null &&
+      refundAmountCents > approvalThresholdCents,
+  };
+}
 export type AgreementLabel = Pick<
   GeneratedLabel,
   'outcome' | 'refundAmountCents' | 'needsApproval' | 'policyUnclear'
@@ -45,8 +69,8 @@ export function labelsAgree(
     !a.policyUnclear &&
     !b.policyUnclear &&
     a.outcome === b.outcome &&
-    a.refundAmountCents === b.refundAmountCents &&
-    a.needsApproval === b.needsApproval
+    (a.outcome !== 'refund_requested' ||
+      a.refundAmountCents === b.refundAmountCents)
   );
 }
 

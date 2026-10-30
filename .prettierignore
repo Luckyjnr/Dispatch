@@ -6,3 +6,4 @@ coverage/
 evals/holdout/
 evals/.testset-progress.json
 evals/.testset-progress.json.tmp
+evals/.testset-writer.json
