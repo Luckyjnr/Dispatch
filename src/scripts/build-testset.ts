@@ -17,7 +17,13 @@ import {
 } from '../evals/testset-retry.js';
 import { OpenAiCompatibleClient } from '../llm/client.js';
 import type { LlmClient } from '../llm/client.js';
-import { resumeStages } from '../evals/testset-resume.js';
+import { resumeStages, resumeRelabelStages } from '../evals/testset-resume.js';
+import {
+  loadSavedSplit,
+  writeLabelFiles,
+  writeTestsetMeta,
+  SavedCasesError,
+} from '../evals/testset-files.js';
 import { config } from '../config/env.js';
 import {
   generatedCaseSchema,
@@ -111,6 +117,7 @@ const labelResponseSchema = z.strictObject({
   labels: z.array(generatedLabelSchema),
 });
 function safeError(error: unknown) {
+  if (error instanceof SavedCasesError) return { message: error.message };
   if (!(error instanceof OpenAI.APIError))
     return {
       message:
@@ -145,6 +152,8 @@ const progressSchema = z.strictObject({
   policySha256: z.string(),
   seed: z.literal(testsetSeed),
   labelFormat: z.literal('dollars-v1').optional(),
+  mode: z.enum(['build', 'relabel']).optional(),
+  casesHash: z.string().optional(),
   writer: z.record(z.string(), z.array(generatedCaseSchema)),
   labellerA: z.record(z.string(), z.array(storedLabelSchema)),
   labellerB: z.record(z.string(), z.array(storedLabelSchema)),
@@ -162,7 +171,7 @@ async function main(): Promise<void> {
   const devDirectory = new URL('dev/', root);
   const holdoutDirectory = new URL('holdout/', root);
   const protectedFile = new URL('cases.json', holdoutDirectory);
-  // Existence only: never read, list, inspect, or load holdout contents.
+  // Normal builds only check existence; relabel loads saved cases below.
   try {
     await access(protectedFile);
     if (!args.force && !args.relabel) {
@@ -182,6 +191,18 @@ async function main(): Promise<void> {
       throw error;
   }
 
+  const savedSplit = args.relabel
+    ? await loadSavedSplit(root, generatedCaseSchema)
+    : undefined;
+  if (savedSplit) {
+    args.count = savedSplit.shuffled.length;
+    const ids = savedSplit.shuffled.map((item) => item.id);
+    if (new Set(ids).size !== ids.length)
+      throw new SavedCasesError(
+        'Cannot relabel: saved case ids must be unique across both sets.',
+      );
+  }
+
   // This is the sole repository source document ever sent to a model.
   const policy = await readFile(
     new URL('../../docs/refund-policy.md', import.meta.url),
@@ -195,7 +216,6 @@ async function main(): Promise<void> {
   const policySha256 = createHash('sha256').update(policy).digest('hex');
   const progressFile = new URL('.testset-progress.json', root);
   const progressTemp = new URL('.testset-progress.json.tmp', root);
-  const writerArchive = new URL('.testset-writer.json', root);
   const buildConfig = {
     writer: args.writer,
     labellerA: args.labellerA,
@@ -208,6 +228,8 @@ async function main(): Promise<void> {
     policySha256,
     seed: testsetSeed,
     labelFormat: 'dollars-v1',
+    mode: args.relabel ? 'relabel' : 'build',
+    ...(savedSplit ? { casesHash: savedSplit.casesHash } : {}),
     writer: {},
     labellerA: {},
     labellerB: {},
@@ -226,16 +248,6 @@ async function main(): Promise<void> {
         error.code === 'ENOENT'
       ))
         throw error;
-      if (args.relabel) {
-        try {
-          previous = await readFile(writerArchive, 'utf8');
-        } catch (archiveError) {
-          report(
-            'No saved writer cases available for --relabel. Resume an existing build or create a test set first.',
-          );
-          throw archiveError;
-        }
-      }
     }
     if (previous !== undefined) {
       // Checkpoints are private generated data. Never print their contents.
@@ -243,16 +255,19 @@ async function main(): Promise<void> {
       if (!parsed.success)
         throw new Error('Invalid progress file. Use --fresh to ignore it.');
       const saved = parsed.data;
-      const kept = resumeStages(
-        saved.config,
-        buildConfig,
-        saved.policySha256 === policySha256,
-        args.relabel,
-      );
-      if (args.relabel && !kept.writer)
-        throw new Error(
-          'Saved writer model and count must match for --relabel.',
-        );
+      const sameMode = (saved.mode ?? 'build') === progress.mode;
+      const kept = savedSplit
+        ? resumeRelabelStages(
+            saved,
+            buildConfig,
+            savedSplit.casesHash,
+            policySha256,
+          )
+        : resumeStages(
+            saved.config,
+            buildConfig,
+            sameMode && saved.policySha256 === policySha256,
+          );
       if (saved.labelFormat !== 'dollars-v1') {
         kept.labellerA = false;
         kept.labellerB = false;
@@ -263,6 +278,7 @@ async function main(): Promise<void> {
         labellerB: 'labeller B',
       } as const;
       for (const key of ['writer', 'labellerA', 'labellerB'] as const) {
+        if (args.relabel && key === 'writer') continue;
         context.stage = `resume ${roles[key]}`;
         context.model = buildConfig[key];
         report(
@@ -342,8 +358,8 @@ async function main(): Promise<void> {
       );
       await checkpoint();
     }
-    const cases: GeneratedCase[] = [];
-    const batches = Math.ceil(args.count / batchSize);
+    const cases: GeneratedCase[] = savedSplit ? [...savedSplit.shuffled] : [];
+    const batches = args.relabel ? 0 : Math.ceil(args.count / batchSize);
     for (let batch = 0; batch < batches; batch += 1) {
       const assignments = Array.from(
         { length: Math.min(batchSize, args.count - batch * batchSize) },
@@ -475,14 +491,14 @@ async function main(): Promise<void> {
         `Failed batches: ${progress.failedBatches.length ? progress.failedBatches.join(', ') : 'none'}`,
       );
     };
-    if (cases.length < 30) {
+    if (!args.relabel && cases.length < 30) {
       await checkpoint();
       reportBuild(0);
       report('Fewer than 30 cases survived. No final files were written.');
       process.exitCode = 1;
       return;
     }
-    const plannedSplit = shuffleAndSplit(cases);
+    const plannedSplit = savedSplit ?? shuffleAndSplit(cases);
     async function labelAll(
       model: string,
       key: 'labellerA' | 'labellerB',
@@ -590,16 +606,20 @@ async function main(): Promise<void> {
     const survivors = cases.filter(
       (item) => byA.has(item.id) && byB.has(item.id),
     );
-    if (survivors.length < 30) {
+    if (
+      args.relabel ? survivors.length !== cases.length : survivors.length < 30
+    ) {
       await checkpoint();
       reportBuild(0, survivors.length);
       report(
-        'Fewer than 30 fully labelled cases survived. No final files were written.',
+        args.relabel
+          ? 'Relabelling is incomplete. Progress saved; run the same command again to continue.'
+          : 'Fewer than 30 fully labelled cases survived. No final files were written.',
       );
       process.exitCode = 1;
       return;
     }
-    const split = shuffleAndSplit(survivors);
+    const split = savedSplit ?? shuffleAndSplit(survivors);
 
     const setStats = (items: GeneratedCase[]) => {
       const agreed = items.filter((item) =>
@@ -686,78 +706,63 @@ async function main(): Promise<void> {
           : [];
       });
       await mkdir(directory, { recursive: true });
-      // Write-only artifacts, including on --force: no holdout data is read back.
-      for (const [file, value] of [
-        ['cases.json', items],
-        ['labels-a.json', a.labels.filter((label) => ids.has(label.id))],
-        ['labels-b.json', b.labels.filter((label) => ids.has(label.id))],
-        ['agreed.json', agreed],
-      ] as const) {
-        if (skipCases && file === 'cases.json') continue;
+      if (!skipCases && !args.relabel) {
         await writeFile(
-          new URL(file, directory),
-          JSON.stringify(value, null, 2) + '\n',
-          { flag: args.force || args.relabel ? 'w' : 'wx', mode: 0o600 },
+          new URL('cases.json', directory),
+          JSON.stringify(items, null, 2) + '\n',
+          { flag: args.force ? 'w' : 'wx', mode: 0o600 },
         );
       }
+      await writeLabelFiles(
+        directory,
+        {
+          labelsA: a.labels.filter((label) => ids.has(label.id)),
+          labelsB: b.labels.filter((label) => ids.has(label.id)),
+          agreed,
+        },
+        args.force || args.relabel,
+      );
     }
     context.stage = 'write results';
     context.model = [args.writer, args.labellerA, args.labellerB].join(', ');
     // Last-moment existence protection also covers another build racing this one.
     await mkdir(holdoutDirectory, { recursive: true });
-    await writeFile(
-      protectedFile,
-      JSON.stringify(split.holdout, null, 2) + '\n',
-      { flag: args.force || args.relabel ? 'w' : 'wx', mode: 0o600 },
-    );
+    if (!args.relabel)
+      await writeFile(
+        protectedFile,
+        JSON.stringify(split.holdout, null, 2) + '\n',
+        { flag: args.force ? 'w' : 'wx', mode: 0o600 },
+      );
     // The exclusive cases-file write above is the overwrite/race guard.
     await writeSet(holdoutDirectory, split.holdout, true);
     await writeSet(devDirectory, split.dev);
-    await writeFile(
-      new URL('testset-meta.json', root),
-      JSON.stringify(
-        {
-          date: new Date().toISOString(),
-          models: {
-            writer: args.writer,
-            labellerA: args.labellerA,
-            labellerB: args.labellerB,
-          },
-          seed: testsetSeed,
-          requested: args.count,
-          batchSize,
-          pacingMs,
-          accepted: survivors.length,
-          writerAccepted: cases.length,
-          skipped: args.count - survivors.length,
-          writerDropped: args.count - cases.length,
-          invalidOrMissingLabels: { a: a.dropped, b: b.dropped },
-          sets: { a: devStats, b: holdoutStats },
-          policySha256,
-          failedBatches: progress.failedBatches,
-          calls: progress.calls,
+    await writeTestsetMeta(
+      root,
+      {
+        date: new Date().toISOString(),
+        models: {
+          writer: args.writer,
+          labellerA: args.labellerA,
+          labellerB: args.labellerB,
         },
-        null,
-        2,
-      ) + '\n',
-      { flag: args.force || args.relabel ? 'w' : 'wx' },
+        seed: testsetSeed,
+        requested: args.count,
+        batchSize,
+        pacingMs,
+        accepted: survivors.length,
+        writerAccepted: cases.length,
+        skipped: args.count - survivors.length,
+        writerDropped: args.count - cases.length,
+        invalidOrMissingLabels: { a: a.dropped, b: b.dropped },
+        sets: { a: devStats, b: holdoutStats },
+        policySha256,
+        failedBatches: progress.failedBatches,
+        calls: progress.calls,
+      },
+      args.relabel,
+      args.force || args.relabel,
     );
     reportBuild(survivors.length, survivors.length);
-    await writeFile(
-      writerArchive,
-      JSON.stringify(
-        {
-          ...progress,
-          labellerA: {},
-          labellerB: {},
-          calls: [],
-          failedBatches: [],
-        },
-        null,
-        2,
-      ) + '\n',
-      { mode: 0o600 },
-    );
     await unlink(progressFile);
   } catch (error) {
     await checkpoint();

@@ -1,7 +1,39 @@
 import { expect, test } from 'vitest';
-import { resumeStages } from '../src/evals/testset-resume.js';
+import {
+  resumeStages,
+  resumeRelabelStages,
+} from '../src/evals/testset-resume.js';
 
 const config = { writer: 'writer', labellerA: 'a', labellerB: 'b', count: 40 };
+const relabelProgress = {
+  config,
+  mode: 'relabel' as const,
+  casesHash: 'cases',
+  policySha256: 'policy',
+};
+
+test('relabel resumes labeller progress independently without writer dependencies', () => {
+  expect(
+    resumeRelabelStages(
+      relabelProgress,
+      { ...config, writer: 'other', labellerB: 'new-b' },
+      'cases',
+      'policy',
+    ),
+  ).toEqual({ writer: false, labellerA: true, labellerB: false });
+});
+
+test.each([
+  { ...relabelProgress, mode: 'build' as const },
+  { ...relabelProgress, casesHash: 'other' },
+  { ...relabelProgress, policySha256: 'other' },
+])('relabel drops stale or normal-build labels', (saved) => {
+  expect(resumeRelabelStages(saved, config, 'cases', 'policy')).toEqual({
+    writer: false,
+    labellerA: false,
+    labellerB: false,
+  });
+});
 
 test('matching stages retain all progress', () => {
   expect(resumeStages(config, config, true)).toEqual({
@@ -42,14 +74,4 @@ test('policy changes invalidate every stage', () => {
     labellerA: false,
     labellerB: false,
   });
-});
-test('relabel keeps writer cases despite policy changes but drops both labellers', () => {
-  expect(resumeStages(config, config, false, true)).toEqual({
-    writer: true,
-    labellerA: false,
-    labellerB: false,
-  });
-  expect(
-    resumeStages(config, { ...config, writer: 'other' }, false, true).writer,
-  ).toBe(false);
 });
