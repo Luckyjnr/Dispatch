@@ -43,6 +43,7 @@ beforeEach(() => {
   vi.resetModules();
   vi.clearAllMocks();
   vi.stubEnv('LLM_REASONING_EFFORT', undefined);
+  vi.stubEnv('LLM_MAX_RETRY_WAIT_SECONDS', undefined);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -223,8 +224,8 @@ test.each(['0', '2', '60'])(
   },
 );
 
-test.each(['61', '-1', '', 'not-seconds'])(
-  'unusable retry-after %s is not retried',
+test.each(['61'])(
+  'retry-after above the configured maximum is not retried',
   async (header) => {
     vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
     vi.stubEnv('LLM_API_KEY', 'fake-test-key');
@@ -302,4 +303,49 @@ test('custom transport prevents hidden SDK 429 retries while preserving other re
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+test.each([undefined, '', '-1', 'not-seconds'])(
+  'missing or unusable retry-after %s waits 20 seconds once',
+  async (header) => {
+    vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+    vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+    vi.stubEnv('LLM_MODEL', 'fake-model');
+    const headers = new Headers();
+    if (header !== undefined) headers.set('retry-after', header);
+    const failure = new OpenAI.APIError(429, {}, 'Unsafe message', headers);
+    mocks.complete
+      .mockRejectedValueOnce(failure)
+      .mockResolvedValueOnce({
+        choices: [{ message: { content: '{}' } }],
+        model: 'fake-model',
+      });
+    const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+    await new OpenAiCompatibleClient().completeJson(input);
+    expect(delay).toHaveBeenCalledWith(20000);
+    expect(mocks.complete).toHaveBeenCalledTimes(2);
+  },
+);
+
+test('maximum retry wait can be increased by configuration', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  vi.stubEnv('LLM_MAX_RETRY_WAIT_SECONDS', '90');
+  mocks.complete
+    .mockRejectedValueOnce(
+      new OpenAI.APIError(
+        429,
+        {},
+        'Unsafe message',
+        new Headers({ 'retry-after': '75' }),
+      ),
+    )
+    .mockResolvedValueOnce({
+      choices: [{ message: { content: '{}' } }],
+      model: 'fake-model',
+    });
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await new OpenAiCompatibleClient().completeJson(input);
+  expect(delay).toHaveBeenCalledWith(75000);
 });

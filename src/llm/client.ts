@@ -75,9 +75,13 @@ export class OpenAiCompatibleClient implements LlmClient {
         headers instanceof Headers
           ? headers.get('retry-after')?.trim()
           : undefined;
-      const seconds =
+      const parsedSeconds =
         header && /^\d+(?:\.\d+)?$/.test(header) ? Number(header) : NaN;
-      if (!Number.isFinite(seconds) || seconds < 0 || seconds > 60) throw error;
+      const hasUsableHeader =
+        Number.isFinite(parsedSeconds) && parsedSeconds >= 0;
+      if (hasUsableHeader && parsedSeconds > config.LLM_MAX_RETRY_WAIT_SECONDS)
+        throw error;
+      const seconds = hasUsableHeader ? parsedSeconds : 20;
       await delay(seconds * 1000);
       return this.sdk.chat.completions.create(params);
     }

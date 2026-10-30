@@ -400,6 +400,8 @@ export async function runAgent(
     usedFallbackReply = true;
   }
 
+  reply = reply.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u00a0/g, ' ');
+
   // Save the final complaint state and trace together. Database outages are
   // infrastructure failures; model mistakes have already become saved outcomes.
   const run = await db.transaction(async (tx) => {

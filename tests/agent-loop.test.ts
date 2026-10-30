@@ -86,22 +86,18 @@ async function fixture(amountTotal = 9500) {
   await testDb
     .insert(customers)
     .values({ id: customerId, email: `${customerId}@example.com` });
-  await testDb
-    .insert(orders)
-    .values({
-      id: orderId,
-      customerId,
-      orderNumber: 'DSP-0001',
-      amountTotal,
-      stripePaymentIntentId: `pi_fake_${orderId}`,
-    });
-  await testDb
-    .insert(complaints)
-    .values({
-      id: complaintId,
-      customerId,
-      body: 'DSP-0001 arrived damaged. Please help.',
-    });
+  await testDb.insert(orders).values({
+    id: orderId,
+    customerId,
+    orderNumber: 'DSP-0001',
+    amountTotal,
+    stripePaymentIntentId: `pi_fake_${orderId}`,
+  });
+  await testDb.insert(complaints).values({
+    id: complaintId,
+    customerId,
+    body: 'DSP-0001 arrived damaged. Please help.',
+  });
   return { complaintId, customerId, orderId };
 }
 async function saved(complaintId: string) {
@@ -504,4 +500,20 @@ test('prompt ends tools with plain text and forbids invented facts', () => {
   expect(AGENT_SYSTEM_PROMPT).toContain(
     'Never invent delivery dates, order status, or tracking information.',
   );
+});
+
+test('model reply dashes and nonbreaking spaces are normalized before returning and saving', async () => {
+  const { complaintId } = await fixture();
+  const result = await runAgent(
+    complaintId,
+    new FakeLlm(
+      [facts()],
+      [
+        escalate(),
+        text('DSP\u20110015\u00a0is under review. Thanks\u2014we will help.'),
+      ],
+    ),
+  );
+  expect(result.reply).toBe('DSP-0015 is under review. Thanks-we will help.');
+  expect((await saved(complaintId)).run?.finalReply).toBe(result.reply);
 });

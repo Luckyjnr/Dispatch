@@ -52,3 +52,10 @@ test('conditional approval language passes', () => {
     ),
   ).toEqual([]);
 });
+
+test.each([
+  'Your request is pending approval.',
+  'Your request is under review.',
+])('review check accepts %s', (reply) => {
+  expect(checkReply(reply, 'pending_approval')).toEqual([]);
+});

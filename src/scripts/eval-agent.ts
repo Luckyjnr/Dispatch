@@ -34,26 +34,35 @@ const labelSchema = z.strictObject({
 function options() {
   const args = process.argv.slice(2);
   let limit = 20;
+  let delayMs = 15000;
   let model: string | undefined;
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
     if (
-      (flag !== '--model' && flag !== '--limit') ||
+      (flag !== '--model' && flag !== '--limit' && flag !== '--delay') ||
       seen.has(flag) ||
       !value?.trim()
     )
       throw new Error('Invalid eval arguments.');
     seen.add(flag);
     if (flag === '--model') model = value.trim();
-    else {
+    else if (flag === '--delay') {
+      delayMs = /^\d+$/.test(value) ? Number(value) : -1;
+      if (
+        !Number.isSafeInteger(delayMs) ||
+        delayMs < 0 ||
+        delayMs > 2_147_483_647
+      )
+        throw new Error('Invalid eval delay.');
+    } else {
       limit = /^\d+$/.test(value) ? Number(value) : 0;
       if (!Number.isInteger(limit) || limit < 1 || limit > 20)
         throw new Error('Invalid eval limit.');
     }
   }
-  return { limit, model };
+  return { limit, model, delayMs };
 }
 type EvalCase = {
   number: number;
@@ -90,7 +99,7 @@ try {
     const llm = new OpenAiCompatibleClient();
     const results: EvalCase[] = [];
     for (let number = 1; number <= args.limit; number += 1) {
-      if (number > 1) await delay(6000);
+      if (number > 1) await delay(args.delayMs);
       const complaintId = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
       const label = labels[String(number)];
       if (!label) throw new Error('Selected complaint label is missing.');
@@ -271,7 +280,7 @@ try {
       reasoningEffort: summary.reasoningEffort,
       limit: args.limit,
       guard: true,
-      spacingMs: 6000,
+      spacingMs: args.delayMs,
     };
     await writeFile(
       destination,

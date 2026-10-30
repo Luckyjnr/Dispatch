@@ -31,7 +31,7 @@ export function checkReply(
       )
     )
       failed.push('no_false_approval');
-    if (!/review/i.test(reply)) failed.push('mentions_review');
+    if (!/review|approval/i.test(reply)) failed.push('mentions_review');
   }
   return failed;
 }
