@@ -27,6 +27,7 @@ export interface LlmClient {
     latencyMs: number;
   }>;
   completeJson(input: {
+    model?: string;
     system: string;
     user: string;
     schemaName: string;
@@ -93,7 +94,7 @@ export class OpenAiCompatibleClient implements LlmClient {
     const config = getLlmConfig();
     const started = performance.now();
     const response = await this.completion({
-      model: config.LLM_MODEL,
+      model: input.model ?? config.LLM_MODEL,
       temperature: 0,
       ...(config.LLM_REASONING_EFFORT
         ? { reasoning_effort: config.LLM_REASONING_EFFORT }

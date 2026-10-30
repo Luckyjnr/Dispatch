@@ -314,12 +314,10 @@ test.each([undefined, '', '-1', 'not-seconds'])(
     const headers = new Headers();
     if (header !== undefined) headers.set('retry-after', header);
     const failure = new OpenAI.APIError(429, {}, 'Unsafe message', headers);
-    mocks.complete
-      .mockRejectedValueOnce(failure)
-      .mockResolvedValueOnce({
-        choices: [{ message: { content: '{}' } }],
-        model: 'fake-model',
-      });
+    mocks.complete.mockRejectedValueOnce(failure).mockResolvedValueOnce({
+      choices: [{ message: { content: '{}' } }],
+      model: 'fake-model',
+    });
     const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
     await new OpenAiCompatibleClient().completeJson(input);
     expect(delay).toHaveBeenCalledWith(20000);
@@ -348,4 +346,25 @@ test('maximum retry wait can be increased by configuration', async () => {
   const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
   await new OpenAiCompatibleClient().completeJson(input);
   expect(delay).toHaveBeenCalledWith(75000);
+});
+
+test('completeJson model override is local to the request', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'configured-model');
+  mocks.complete.mockResolvedValue({
+    choices: [{ message: { content: '{}' } }],
+    model: 'returned-model',
+  });
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  const client = new OpenAiCompatibleClient();
+  await client.completeJson({ ...input, model: 'override-model' });
+  await client.completeJson(input);
+  expect(mocks.complete.mock.calls[0]?.[0]).toMatchObject({
+    model: 'override-model',
+  });
+  expect(mocks.complete.mock.calls[1]?.[0]).toMatchObject({
+    model: 'configured-model',
+  });
+  expect(process.env.LLM_MODEL).toBe('configured-model');
 });
