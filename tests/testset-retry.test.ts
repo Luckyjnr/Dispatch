@@ -216,3 +216,114 @@ test('resume reuses a completed child and retries only the unfinished sibling', 
   expect(client.calls).toHaveLength(1);
   expect(client.calls[0]?.user).toBe('[6,7,8,9,10]');
 });
+
+test('429 uses retry-after and allows at most three retries before stopping', async () => {
+  const limited = () =>
+    new OpenAI.APIError(
+      429,
+      {},
+      'Do not print this',
+      new Headers({ 'retry-after': '75', 'x-request-id': 'req_limit' }),
+    );
+  const client = new FakeClient([limited(), limited(), limited(), limited()]);
+  const wait = vi.fn(() => Promise.resolve());
+  const events: BatchEvent[] = [];
+  await expect(
+    callJsonWithRetry({
+      client,
+      input,
+      schema,
+      stage: 'writer batch 2',
+      wait,
+      log: (event) => events.push(event),
+    }),
+  ).rejects.toMatchObject({
+    reason: 'rate_limit',
+    stage: 'writer batch 2',
+    model: 'fake-model',
+    message:
+      'Groq rate limit reached. Progress saved. Run the same command again later to continue.',
+  });
+  expect(client.calls).toHaveLength(4);
+  expect(wait.mock.calls).toEqual([[75000], [75000], [75000]]);
+  expect(
+    events.every(
+      (event) =>
+        event.stage === 'writer batch 2' &&
+        event.model === 'fake-model' &&
+        event.request_id === 'req_limit',
+    ),
+  ).toBe(true);
+});
+
+test('429 with no retry-after waits 60 seconds and succeeds on retry', async () => {
+  const client = new FakeClient([
+    new OpenAI.APIError(429, {}, 'Do not print', new Headers()),
+    '{"ids":[]}',
+  ]);
+  const wait = vi.fn(() => Promise.resolve());
+  expect(
+    await callJsonWithRetry({
+      client,
+      input,
+      schema,
+      stage: 'labeller A batch 1',
+      wait,
+    }),
+  ).toEqual({ ok: true, value: { ids: [] } });
+  expect(wait.mock.calls).toEqual([[60000]]);
+});
+
+test('model terms stop immediately without a wait or another call', async () => {
+  const client = new FakeClient([
+    new OpenAI.APIError(
+      403,
+      { code: 'model_terms_required' },
+      'Secret provider message',
+      new Headers(),
+    ),
+    '{"ids":[]}',
+  ]);
+  const wait = vi.fn(() => Promise.resolve());
+  await expect(
+    callJsonWithRetry({
+      client,
+      input,
+      schema,
+      stage: 'labeller B batch 1',
+      wait,
+    }),
+  ).rejects.toMatchObject({
+    reason: 'model_terms_required',
+    stage: 'labeller B batch 1',
+    model: 'fake-model',
+    message:
+      'Accept the terms for fake-model in the Groq console (Playground), then run again.',
+  });
+  expect(client.calls).toHaveLength(1);
+  expect(wait).not.toHaveBeenCalled();
+});
+
+test('validation diagnostics contain field paths and codes, never values or unknown keys', async () => {
+  const client = new FakeClient([
+    '{"ids":["private-value"],"private-key":"private-value"}',
+    '{"ids":[]}',
+  ]);
+  const events: BatchEvent[] = [];
+  await callJsonWithRetry({
+    client,
+    input,
+    schema,
+    stage: 'writer batch 1',
+    wait: () => Promise.resolve(),
+    log: (event) => events.push(event),
+  });
+  const issues = events.find(
+    (event) => event.event === 'validation_failed',
+  )?.issues;
+  expect(issues).toEqual([
+    { path: 'ids.0', code: 'invalid_type' },
+    { path: '<root>', code: 'unrecognized_keys' },
+  ]);
+  expect(JSON.stringify(events)).not.toContain('private-');
+});

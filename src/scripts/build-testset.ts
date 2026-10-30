@@ -10,7 +10,11 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import OpenAI from 'openai';
-import { callJsonWithRetry, processBatch } from '../evals/testset-retry.js';
+import {
+  callJsonWithRetry,
+  processBatch,
+  TestsetBuildStopped,
+} from '../evals/testset-retry.js';
 import { OpenAiCompatibleClient } from '../llm/client.js';
 import type { LlmClient } from '../llm/client.js';
 import {
@@ -22,6 +26,21 @@ import {
   type GeneratedCase,
   type GeneratedLabel,
 } from '../evals/testset.js';
+
+const context = { stage: 'setup', model: 'unselected' };
+function report(value: unknown): void {
+  // Single-line JSON ensures every physical log line has its context, even
+  // when a development disagreement includes multiline model-written text.
+  console.log(
+    JSON.stringify({
+      stage: context.stage,
+      model: context.model,
+      ...(typeof value === 'string' ? { message: value } : { details: value }),
+    }),
+  );
+}
+const batchSize = 5;
+const pacingMs = 20000;
 
 function options() {
   const result = {
@@ -126,6 +145,7 @@ type Progress = z.infer<typeof progressSchema>;
 
 async function main(): Promise<void> {
   const args = options();
+  context.model = args.writer;
   const root = new URL('../../evals/', import.meta.url);
   const devDirectory = new URL('dev/', root);
   const holdoutDirectory = new URL('holdout/', root);
@@ -134,7 +154,7 @@ async function main(): Promise<void> {
   try {
     await access(protectedFile);
     if (!args.force) {
-      console.log(
+      report(
         'Refusing to overwrite evals/holdout/cases.json. Use --force to rebuild.',
       );
       process.exitCode = 1;
@@ -204,11 +224,9 @@ async function main(): Promise<void> {
         saved.policySha256 === policySha256
       ) {
         progress = saved;
-        console.log('Resuming saved test-set progress.');
+        report('Resuming saved test-set progress.');
       } else
-        console.log(
-          'Progress settings or policy changed; starting a new build.',
-        );
+        report('Progress settings or policy changed; starting a new build.');
     }
   }
   async function checkpoint() {
@@ -218,175 +236,104 @@ async function main(): Promise<void> {
     });
     await rename(progressTemp, progressFile);
   }
-  const client = new OpenAiCompatibleClient();
-  let lastFinished: number | undefined;
-  const pacedClient = (role: string) => ({
-    async completeJson(input: Parameters<LlmClient['completeJson']>[0]) {
-      if (lastFinished !== undefined)
-        await delay(Math.max(0, 10000 - (Date.now() - lastFinished)));
-      try {
-        const result = await client.completeJson(input);
-        progress.calls.push({
-          role,
-          requestedModel: input.model ?? '',
-          returnedModel: result.model,
-          inputTokens: result.usage?.inputTokens ?? null,
-          outputTokens: result.usage?.outputTokens ?? null,
-          latencyMs: result.latencyMs,
-        });
-        return result;
-      } finally {
-        lastFinished = Date.now();
-      }
-    },
-  });
-  const logRetry = (event: {
-    stage: string;
-    model: string;
-    attempt: number;
-    request_id: string | null;
-    event: string;
-  }) => {
-    console.log(event);
-  };
-  async function failed(stage: string) {
-    if (!progress.failedBatches.includes(stage))
-      progress.failedBatches.push(stage);
-    console.log(
-      `Batch failed after three attempts: ${stage}. Splitting if larger than five; otherwise skipping.`,
-    );
-    await checkpoint();
-  }
-  const cases: GeneratedCase[] = [];
-  const batches = Math.ceil(args.count / 10);
-  for (let batch = 0; batch < batches; batch += 1) {
-    const assignments = Array.from(
-      { length: Math.min(10, args.count - batch * 10) },
-      (_, offset) => {
-        const number = batch * 10 + offset + 1;
-        return {
-          id: `H${String(number).padStart(2, '0')}`,
-          orderNumber: `DSP-${String(5000 + number)}`,
-        };
-      },
-    );
-    const focusRules = rules.filter((_, index) => index % batches === batch);
-    const accepted = await processBatch({
-      items: assignments,
-      stage: `writer batch ${String(batch + 1)}`,
-      cached: (stage) => progress.writer[stage],
-      failed: (stage) =>
-        progress.failedBatches.includes(stage) &&
-        stage === `writer batch ${String(batch + 1)}` &&
-        assignments.length > 5,
-      saveSuccess: async (stage, values) => {
-        progress.writer[stage] = values;
-        progress.failedBatches = progress.failedBatches.filter(
-          (failedStage) => failedStage !== stage,
-        );
-        await checkpoint();
-      },
-      saveFailure: failed,
-      call: async (items, stage) => {
-        const expected = new Map(
-          items.map((item) => [item.id, item.orderNumber]),
-        );
-        const schema = z
-          .strictObject({
-            cases: z.array(generatedCaseSchema).length(items.length),
-          })
-          .superRefine((response, ctx) => {
-            const ids = new Set<string>();
-            for (const item of response.cases) {
-              if (
-                ids.has(item.id) ||
-                expected.get(item.id) !== item.order.orderNumber ||
-                item.order.alreadyRefundedCents > item.order.amountPaidCents
-              )
-                ctx.addIssue({
-                  code: 'custom',
-                  message: 'Invalid generated case.',
-                });
-              ids.add(item.id);
-            }
+  try {
+    const client = new OpenAiCompatibleClient({ retryRateLimits: false });
+    let lastFinished: number | undefined;
+    const pacedClient = (role: string) => ({
+      async completeJson(input: Parameters<LlmClient['completeJson']>[0]) {
+        if (lastFinished !== undefined)
+          await delay(Math.max(0, pacingMs - (Date.now() - lastFinished)));
+        try {
+          const result = await client.completeJson(input);
+          progress.calls.push({
+            role,
+            requestedModel: input.model ?? '',
+            returnedModel: result.model,
+            inputTokens: result.usage?.inputTokens ?? null,
+            outputTokens: result.usage?.outputTokens ?? null,
+            latencyMs: result.latencyMs,
           });
-        const result = await callJsonWithRetry({
-          client: pacedClient('writer'),
-          stage,
-          schema,
-          input: {
-            model: args.writer,
-            system: writerInstructions,
-            schemaName: 'independent_cases',
-            jsonSchema: z.toJSONSchema(writerResponseSchema),
-            user: JSON.stringify({
-              policy,
-              count: items.length,
-              assignments: items,
-              focusRuleNumbers: focusRules.length ? focusRules : rules,
-            }),
-          },
-          log: logRetry,
-        });
-        return result.ok ? { ok: true, value: result.value.cases } : result;
+          return result;
+        } finally {
+          lastFinished = Date.now();
+        }
       },
     });
-    cases.push(...accepted);
-  }
-  const reportBuild = (written: number, survived = cases.length) => {
-    console.log(
-      `Cases written: ${String(written)}; cases survived: ${String(survived)}; cases skipped: ${String(args.count - survived)}.`,
-    );
-    console.log(
-      `Failed batches: ${progress.failedBatches.length ? progress.failedBatches.join(', ') : 'none'}`,
-    );
-  };
-  if (cases.length < 30) {
-    await checkpoint();
-    reportBuild(0);
-    console.log('Fewer than 30 cases survived. No final files were written.');
-    process.exitCode = 1;
-    return;
-  }
-  const plannedSplit = shuffleAndSplit(cases);
-  async function labelAll(
-    model: string,
-    key: 'labellerA' | 'labellerB',
-    role: string,
-  ) {
-    const labels: GeneratedLabel[] = [];
-    for (let offset = 0; offset < plannedSplit.shuffled.length; offset += 10) {
-      const batch = plannedSplit.shuffled.slice(offset, offset + 10);
-      // Reuse successful labels by id even if recovered writer cases change
-      // the later shuffle/batch boundaries. Never send previous labels back.
-      const existing = new Map(
-        Object.values(progress[key])
-          .flat()
-          .map((label) => [label.id, label]),
+    const logRetry = (event: {
+      stage: string;
+      model: string;
+      attempt: number;
+      request_id: string | null;
+      event: string;
+    }) => {
+      context.stage = event.stage;
+      context.model = event.model;
+      report(event);
+    };
+    async function failed(stage: string) {
+      context.stage = stage;
+      context.model = stage.startsWith('writer')
+        ? args.writer
+        : stage.startsWith('labeller A')
+          ? args.labellerA
+          : args.labellerB;
+      if (!progress.failedBatches.includes(stage))
+        progress.failedBatches.push(stage);
+      report(
+        `Batch failed after three attempts: ${stage}. Splitting if larger than five; otherwise skipping.`,
       );
-      const known = batch.flatMap((item) => {
-        const label = existing.get(item.id);
-        return label ? [label] : [];
+      await checkpoint();
+    }
+    const cases: GeneratedCase[] = [];
+    const batches = Math.ceil(args.count / batchSize);
+    for (let batch = 0; batch < batches; batch += 1) {
+      const assignments = Array.from(
+        { length: Math.min(batchSize, args.count - batch * batchSize) },
+        (_, offset) => {
+          const number = batch * batchSize + offset + 1;
+          return {
+            id: `H${String(number).padStart(2, '0')}`,
+            orderNumber: `DSP-${String(5000 + number)}`,
+          };
+        },
+      );
+      const focusRules = rules.filter((_, index) => index % batches === batch);
+      // Match saved cases by stable ids, not old batch numbers: older checkpoints
+      // may have been made with batches of ten.
+      const existing = new Map(
+        Object.values(progress.writer)
+          .flat()
+          .map((item) => [item.id, item]),
+      );
+      const known = assignments.flatMap((slot) => {
+        const item = existing.get(slot.id);
+        return item && item.order.orderNumber === slot.orderNumber
+          ? [item]
+          : [];
       });
-      const pending = batch.filter((item) => !existing.has(item.id));
+      const knownIds = new Set(known.map((item) => item.id));
+      const pending = assignments.filter((slot) => !knownIds.has(slot.id));
       if (pending.length === 0) {
-        labels.push(...known);
+        cases.push(...known);
         continue;
       }
-      const accepted = await processBatch<GeneratedCase, GeneratedLabel>({
+      const accepted = await processBatch<
+        { id: string; orderNumber: string },
+        GeneratedCase
+      >({
         items: pending,
-        stage: `${role} batch ${String(Math.floor(offset / 10) + 1)}`,
+        stage: `writer batch ${String(batch + 1)}`,
         cached: () => undefined,
         failed: (stage) =>
           progress.failedBatches.includes(stage) &&
-          stage === `${role} batch ${String(Math.floor(offset / 10) + 1)}` &&
-          pending.length > 5,
+          stage === `writer batch ${String(batch + 1)}` &&
+          assignments.length > 5,
         saveSuccess: async (stage, values) => {
           const merged = new Map(
-            (progress[key][stage] ?? []).map((label) => [label.id, label]),
+            (progress.writer[stage] ?? []).map((item) => [item.id, item]),
           );
-          for (const label of values) merged.set(label.id, label);
-          progress[key][stage] = [...merged.values()];
+          for (const item of values) merged.set(item.id, item);
+          progress.writer[stage] = [...merged.values()];
           progress.failedBatches = progress.failedBatches.filter(
             (failedStage) => failedStage !== stage,
           );
@@ -394,193 +341,353 @@ async function main(): Promise<void> {
         },
         saveFailure: failed,
         call: async (items, stage) => {
-          const ids = new Set(items.map((item) => item.id));
+          context.stage = stage;
+          context.model = args.writer;
+          const expected = new Map(
+            items.map((item) => [item.id, item.orderNumber]),
+          );
           const schema = z
             .strictObject({
-              labels: z.array(generatedLabelSchema).length(items.length),
+              cases: z.array(generatedCaseSchema).length(items.length),
             })
             .superRefine((response, ctx) => {
-              const seen = new Set<string>();
-              for (const label of response.labels) {
-                if (!ids.has(label.id) || seen.has(label.id))
+              const ids = new Set<string>();
+              for (const [index, item] of response.cases.entries()) {
+                if (ids.has(item.id))
                   ctx.addIssue({
                     code: 'custom',
-                    message: 'Invalid generated label.',
+                    path: ['cases', index, 'id'],
+                    message: 'Duplicate id.',
                   });
-                seen.add(label.id);
+                if (expected.get(item.id) !== item.order.orderNumber)
+                  ctx.addIssue({
+                    code: 'custom',
+                    path: ['cases', index, 'order', 'orderNumber'],
+                    message: 'Unexpected order number.',
+                  });
+                if (
+                  item.order.alreadyRefundedCents > item.order.amountPaidCents
+                )
+                  ctx.addIssue({
+                    code: 'custom',
+                    path: ['cases', index, 'order', 'alreadyRefundedCents'],
+                    message: 'Invalid refunded amount.',
+                  });
+                ids.add(item.id);
               }
             });
           const result = await callJsonWithRetry({
-            client: pacedClient(role),
+            client: pacedClient('writer'),
             stage,
             schema,
             input: {
-              model,
-              system: labellerInstructions,
-              schemaName: 'independent_labels',
-              jsonSchema: z.toJSONSchema(labelResponseSchema),
-              user: JSON.stringify({ policy, cases: items }),
+              model: args.writer,
+              system: writerInstructions,
+              schemaName: 'independent_cases',
+              jsonSchema: z.toJSONSchema(writerResponseSchema),
+              user: JSON.stringify({
+                policy,
+                count: items.length,
+                assignments: items,
+                focusRuleNumbers: focusRules.length ? focusRules : rules,
+              }),
             },
             log: logRetry,
           });
-          return result.ok ? { ok: true, value: result.value.labels } : result;
+          return result.ok ? { ok: true, value: result.value.cases } : result;
         },
       });
-      labels.push(...known, ...accepted);
-    }
-    return { labels, dropped: cases.length - labels.length };
-  }
-  const a = await labelAll(args.labellerA, 'labellerA', 'labeller A');
-  const b = await labelAll(args.labellerB, 'labellerB', 'labeller B');
-  const byA = new Map(a.labels.map((label) => [label.id, label]));
-  const byB = new Map(b.labels.map((label) => [label.id, label]));
-  const survivors = cases.filter(
-    (item) => byA.has(item.id) && byB.has(item.id),
-  );
-  if (survivors.length < 30) {
-    await checkpoint();
-    reportBuild(0, survivors.length);
-    console.log(
-      'Fewer than 30 fully labelled cases survived. No final files were written.',
-    );
-    process.exitCode = 1;
-    return;
-  }
-  const split = shuffleAndSplit(survivors);
-
-  const setStats = (items: GeneratedCase[]) => {
-    const agreed = items.filter((item) =>
-      labelsAgree(byA.get(item.id), byB.get(item.id)),
-    ).length;
-    return {
-      cases: items.length,
-      agreed,
-      disagreements: items.length - agreed,
-      agreementRate: items.length ? agreed / items.length : 0,
-    };
-  };
-  const allowedRuleNumbers = new Set([
-    ...rules,
-    ...rules.map((rule) => rule.split('.')[0]),
-  ]);
-  const devStats = setStats(split.dev);
-  const holdoutStats = setStats(split.holdout);
-  for (const item of split.dev) {
-    const labelA = byA.get(item.id);
-    const labelB = byB.get(item.id);
-    if (!labelsAgree(labelA, labelB))
-      console.log(
-        JSON.stringify(
-          {
-            set: 'A',
-            case: item,
-            labelA: labelA ?? null,
-            labelB: labelB ?? null,
-          },
-          null,
-          2,
-        ),
+      const byId = new Map(
+        [...known, ...accepted].map((item) => [item.id, item]),
       );
-  }
-  // Holdout reporting is deliberately allowlisted: only counts and cited rule
-  // numbers, never cases, ids, outcomes, amounts, explanations, or raw labels.
-  for (const item of split.holdout) {
-    const labelA = byA.get(item.id);
-    const labelB = byB.get(item.id);
-    if (!labelsAgree(labelA, labelB)) {
-      const cited = (label: GeneratedLabel | undefined) =>
-        label?.rules.flatMap((rule) =>
-          (rule.match(/\b\d+(?:\.\d+)*\b/g) ?? []).filter((number) =>
-            allowedRuleNumbers.has(number),
-          ),
-        ) ?? [];
-      console.log(
-        JSON.stringify({
-          set: 'B disagreement',
-          rulesA: cited(labelA),
-          rulesB: cited(labelB),
+      cases.push(
+        ...assignments.flatMap((slot) => {
+          const item = byId.get(slot.id);
+          return item ? [item] : [];
         }),
       );
     }
-  }
-  console.log(
-    `Set A (dev): ${String(devStats.cases)} cases, ${String(devStats.agreed)} agreed, ${String(devStats.disagreements)} disagreements; agreement ${(devStats.agreementRate * 100).toFixed(1)}%.`,
-  );
-  console.log(
-    `Set B (holdout): ${String(holdoutStats.cases)} cases, ${String(holdoutStats.agreed)} agreed, ${String(holdoutStats.disagreements)} disagreements; agreement ${(holdoutStats.agreementRate * 100).toFixed(1)}%.`,
-  );
-
-  async function writeSet(
-    directory: URL,
-    items: GeneratedCase[],
-    skipCases = false,
-  ) {
-    const ids = new Set(items.map((item) => item.id));
-    const agreed = items.flatMap((item) => {
-      const labelA = byA.get(item.id);
-      return labelA && labelsAgree(labelA, byB.get(item.id)) ? [labelA] : [];
-    });
-    await mkdir(directory, { recursive: true });
-    // Write-only artifacts, including on --force: no holdout data is read back.
-    for (const [file, value] of [
-      ['cases.json', items],
-      ['labels-a.json', a.labels.filter((label) => ids.has(label.id))],
-      ['labels-b.json', b.labels.filter((label) => ids.has(label.id))],
-      ['agreed.json', agreed],
-    ] as const) {
-      if (skipCases && file === 'cases.json') continue;
-      await writeFile(
-        new URL(file, directory),
-        JSON.stringify(value, null, 2) + '\n',
-        { flag: args.force ? 'w' : 'wx', mode: 0o600 },
+    const reportBuild = (written: number, survived = cases.length) => {
+      context.stage = 'summary';
+      context.model = [args.writer, args.labellerA, args.labellerB].join(', ');
+      report(
+        `Cases written: ${String(written)}; cases survived: ${String(survived)}; cases skipped: ${String(args.count - survived)}.`,
       );
+      report(
+        `Failed batches: ${progress.failedBatches.length ? progress.failedBatches.join(', ') : 'none'}`,
+      );
+    };
+    if (cases.length < 30) {
+      await checkpoint();
+      reportBuild(0);
+      report('Fewer than 30 cases survived. No final files were written.');
+      process.exitCode = 1;
+      return;
     }
-  }
-  // Last-moment existence protection also covers another build racing this one.
-  await mkdir(holdoutDirectory, { recursive: true });
-  await writeFile(
-    protectedFile,
-    JSON.stringify(split.holdout, null, 2) + '\n',
-    { flag: args.force ? 'w' : 'wx', mode: 0o600 },
-  );
-  // The exclusive cases-file write above is the overwrite/race guard.
-  await writeSet(holdoutDirectory, split.holdout, true);
-  await writeSet(devDirectory, split.dev);
-  await writeFile(
-    new URL('testset-meta.json', root),
-    JSON.stringify(
-      {
-        date: new Date().toISOString(),
-        models: {
-          writer: args.writer,
-          labellerA: args.labellerA,
-          labellerB: args.labellerB,
+    const plannedSplit = shuffleAndSplit(cases);
+    async function labelAll(
+      model: string,
+      key: 'labellerA' | 'labellerB',
+      role: string,
+    ) {
+      const labels: GeneratedLabel[] = [];
+      for (
+        let offset = 0;
+        offset < plannedSplit.shuffled.length;
+        offset += batchSize
+      ) {
+        const batch = plannedSplit.shuffled.slice(offset, offset + batchSize);
+        // Reuse successful labels by id even if recovered writer cases change
+        // the later shuffle/batch boundaries. Never send previous labels back.
+        const existing = new Map(
+          Object.values(progress[key])
+            .flat()
+            .map((label) => [label.id, label]),
+        );
+        const known = batch.flatMap((item) => {
+          const label = existing.get(item.id);
+          return label ? [label] : [];
+        });
+        const pending = batch.filter((item) => !existing.has(item.id));
+        if (pending.length === 0) {
+          labels.push(...known);
+          continue;
+        }
+        const accepted = await processBatch<GeneratedCase, GeneratedLabel>({
+          items: pending,
+          stage: `${role} batch ${String(Math.floor(offset / batchSize) + 1)}`,
+          cached: () => undefined,
+          failed: (stage) =>
+            progress.failedBatches.includes(stage) &&
+            stage ===
+              `${role} batch ${String(Math.floor(offset / batchSize) + 1)}` &&
+            pending.length > 5,
+          saveSuccess: async (stage, values) => {
+            const merged = new Map(
+              (progress[key][stage] ?? []).map((label) => [label.id, label]),
+            );
+            for (const label of values) merged.set(label.id, label);
+            progress[key][stage] = [...merged.values()];
+            progress.failedBatches = progress.failedBatches.filter(
+              (failedStage) => failedStage !== stage,
+            );
+            await checkpoint();
+          },
+          saveFailure: failed,
+          call: async (items, stage) => {
+            context.stage = stage;
+            context.model = model;
+            const ids = new Set(items.map((item) => item.id));
+            const schema = z
+              .strictObject({
+                labels: z.array(generatedLabelSchema).length(items.length),
+              })
+              .superRefine((response, ctx) => {
+                const seen = new Set<string>();
+                for (const [index, label] of response.labels.entries()) {
+                  if (!ids.has(label.id) || seen.has(label.id))
+                    ctx.addIssue({
+                      code: 'custom',
+                      path: ['labels', index, 'id'],
+                      message: 'Invalid label id.',
+                    });
+                  seen.add(label.id);
+                }
+              });
+            const result = await callJsonWithRetry({
+              client: pacedClient(role),
+              stage,
+              schema,
+              input: {
+                model,
+                system: labellerInstructions,
+                schemaName: 'independent_labels',
+                jsonSchema: z.toJSONSchema(labelResponseSchema),
+                user: JSON.stringify({ policy, cases: items }),
+              },
+              log: logRetry,
+            });
+            return result.ok
+              ? { ok: true, value: result.value.labels }
+              : result;
+          },
+        });
+        labels.push(...known, ...accepted);
+      }
+      return { labels, dropped: cases.length - labels.length };
+    }
+    context.stage = 'labeller A';
+    context.model = args.labellerA;
+    const a = await labelAll(args.labellerA, 'labellerA', 'labeller A');
+    context.stage = 'labeller B';
+    context.model = args.labellerB;
+    const b = await labelAll(args.labellerB, 'labellerB', 'labeller B');
+    const byA = new Map(a.labels.map((label) => [label.id, label]));
+    const byB = new Map(b.labels.map((label) => [label.id, label]));
+    const survivors = cases.filter(
+      (item) => byA.has(item.id) && byB.has(item.id),
+    );
+    if (survivors.length < 30) {
+      await checkpoint();
+      reportBuild(0, survivors.length);
+      report(
+        'Fewer than 30 fully labelled cases survived. No final files were written.',
+      );
+      process.exitCode = 1;
+      return;
+    }
+    const split = shuffleAndSplit(survivors);
+
+    const setStats = (items: GeneratedCase[]) => {
+      const agreed = items.filter((item) =>
+        labelsAgree(byA.get(item.id), byB.get(item.id)),
+      ).length;
+      return {
+        cases: items.length,
+        agreed,
+        disagreements: items.length - agreed,
+        agreementRate: items.length ? agreed / items.length : 0,
+      };
+    };
+    const allowedRuleNumbers = new Set([
+      ...rules,
+      ...rules.map((rule) => rule.split('.')[0]),
+    ]);
+    context.stage = 'agreement';
+    context.model = [args.labellerA, args.labellerB].join(', ');
+    const devStats = setStats(split.dev);
+    const holdoutStats = setStats(split.holdout);
+    for (const item of split.dev) {
+      const labelA = byA.get(item.id);
+      const labelB = byB.get(item.id);
+      if (!labelsAgree(labelA, labelB))
+        report(
+          JSON.stringify(
+            {
+              set: 'A',
+              case: item,
+              labelA: labelA ?? null,
+              labelB: labelB ?? null,
+            },
+            null,
+            2,
+          ),
+        );
+    }
+    // Holdout reporting is deliberately allowlisted: only counts and cited rule
+    // numbers, never cases, ids, outcomes, amounts, explanations, or raw labels.
+    for (const item of split.holdout) {
+      const labelA = byA.get(item.id);
+      const labelB = byB.get(item.id);
+      if (!labelsAgree(labelA, labelB)) {
+        const cited = (label: GeneratedLabel | undefined) =>
+          label?.rules.flatMap((rule) =>
+            (rule.match(/\b\d+(?:\.\d+)*\b/g) ?? []).filter((number) =>
+              allowedRuleNumbers.has(number),
+            ),
+          ) ?? [];
+        report(
+          JSON.stringify({
+            set: 'B disagreement',
+            rulesA: cited(labelA),
+            rulesB: cited(labelB),
+          }),
+        );
+      }
+    }
+    report(
+      `Set A (dev): ${String(devStats.cases)} cases, ${String(devStats.agreed)} agreed, ${String(devStats.disagreements)} disagreements; agreement ${(devStats.agreementRate * 100).toFixed(1)}%.`,
+    );
+    report(
+      `Set B (holdout): ${String(holdoutStats.cases)} cases, ${String(holdoutStats.agreed)} agreed, ${String(holdoutStats.disagreements)} disagreements; agreement ${(holdoutStats.agreementRate * 100).toFixed(1)}%.`,
+    );
+
+    async function writeSet(
+      directory: URL,
+      items: GeneratedCase[],
+      skipCases = false,
+    ) {
+      const ids = new Set(items.map((item) => item.id));
+      const agreed = items.flatMap((item) => {
+        const labelA = byA.get(item.id);
+        return labelA && labelsAgree(labelA, byB.get(item.id)) ? [labelA] : [];
+      });
+      await mkdir(directory, { recursive: true });
+      // Write-only artifacts, including on --force: no holdout data is read back.
+      for (const [file, value] of [
+        ['cases.json', items],
+        ['labels-a.json', a.labels.filter((label) => ids.has(label.id))],
+        ['labels-b.json', b.labels.filter((label) => ids.has(label.id))],
+        ['agreed.json', agreed],
+      ] as const) {
+        if (skipCases && file === 'cases.json') continue;
+        await writeFile(
+          new URL(file, directory),
+          JSON.stringify(value, null, 2) + '\n',
+          { flag: args.force ? 'w' : 'wx', mode: 0o600 },
+        );
+      }
+    }
+    context.stage = 'write results';
+    context.model = [args.writer, args.labellerA, args.labellerB].join(', ');
+    // Last-moment existence protection also covers another build racing this one.
+    await mkdir(holdoutDirectory, { recursive: true });
+    await writeFile(
+      protectedFile,
+      JSON.stringify(split.holdout, null, 2) + '\n',
+      { flag: args.force ? 'w' : 'wx', mode: 0o600 },
+    );
+    // The exclusive cases-file write above is the overwrite/race guard.
+    await writeSet(holdoutDirectory, split.holdout, true);
+    await writeSet(devDirectory, split.dev);
+    await writeFile(
+      new URL('testset-meta.json', root),
+      JSON.stringify(
+        {
+          date: new Date().toISOString(),
+          models: {
+            writer: args.writer,
+            labellerA: args.labellerA,
+            labellerB: args.labellerB,
+          },
+          seed: testsetSeed,
+          requested: args.count,
+          batchSize,
+          pacingMs,
+          accepted: survivors.length,
+          writerAccepted: cases.length,
+          skipped: args.count - survivors.length,
+          writerDropped: args.count - cases.length,
+          invalidOrMissingLabels: { a: a.dropped, b: b.dropped },
+          sets: { a: devStats, b: holdoutStats },
+          policySha256,
+          failedBatches: progress.failedBatches,
+          calls: progress.calls,
         },
-        seed: testsetSeed,
-        requested: args.count,
-        accepted: survivors.length,
-        writerAccepted: cases.length,
-        skipped: args.count - survivors.length,
-        writerDropped: args.count - cases.length,
-        invalidOrMissingLabels: { a: a.dropped, b: b.dropped },
-        sets: { a: devStats, b: holdoutStats },
-        policySha256,
-        failedBatches: progress.failedBatches,
-        calls: progress.calls,
-      },
-      null,
-      2,
-    ) + '\n',
-    { flag: args.force ? 'w' : 'wx' },
-  );
-  reportBuild(survivors.length, survivors.length);
-  await unlink(progressFile);
+        null,
+        2,
+      ) + '\n',
+      { flag: args.force ? 'w' : 'wx' },
+    );
+    reportBuild(survivors.length, survivors.length);
+    await unlink(progressFile);
+  } catch (error) {
+    await checkpoint();
+    if (error instanceof TestsetBuildStopped) {
+      context.stage = error.stage;
+      context.model = error.model;
+      report(error.message);
+      process.exitCode = 1;
+      return;
+    }
+    throw error;
+  }
 }
 
 try {
   await main();
 } catch (error) {
   // Never print raw responses: they may contain holdout complaints or whys.
-  console.log({ err: safeError(error) });
+  report({ err: safeError(error) });
   process.exitCode = 1;
 }

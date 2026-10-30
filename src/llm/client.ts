@@ -43,6 +43,8 @@ export interface LlmClient {
 export class OpenAiCompatibleClient implements LlmClient {
   private sdk: OpenAI | undefined;
 
+  constructor(private readonly options: { retryRateLimits?: boolean } = {}) {}
+
   private async completion(
     params: ChatCompletionCreateParamsNonStreaming,
   ): Promise<ChatCompletion> {
@@ -69,7 +71,11 @@ export class OpenAiCompatibleClient implements LlmClient {
     try {
       return await this.sdk.chat.completions.create(params);
     } catch (error) {
-      if (!(error instanceof OpenAI.APIError) || error.status !== 429)
+      if (
+        this.options.retryRateLimits === false ||
+        !(error instanceof OpenAI.APIError) ||
+        error.status !== 429
+      )
         throw error;
       const headers: unknown = error.headers;
       const header =

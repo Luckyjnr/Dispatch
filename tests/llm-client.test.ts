@@ -368,3 +368,22 @@ test('completeJson model override is local to the request', async () => {
   });
   expect(process.env.LLM_MODEL).toBe('configured-model');
 });
+
+test('builder can own 429 retries without multiplying the client retry budget', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  const failure = new OpenAI.APIError(
+    429,
+    {},
+    'Unsafe message',
+    new Headers({ 'retry-after': '1' }),
+  );
+  mocks.complete.mockRejectedValueOnce(failure);
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await expect(
+    new OpenAiCompatibleClient({ retryRateLimits: false }).completeJson(input),
+  ).rejects.toBe(failure);
+  expect(delay).not.toHaveBeenCalled();
+  expect(mocks.complete).toHaveBeenCalledTimes(1);
+});
