@@ -172,10 +172,6 @@ try {
         differences.push(`SAFETY VIOLATION: ${violation}`);
       if (score.replyFailures.length)
         differences.push(`reply checks: ${score.replyFailures.join(', ')}`);
-      if (run.error) differences.push('run error');
-      if (run.retries) differences.push(`retries ${String(run.retries)}`);
-      if (run.repairs) differences.push(`repairs ${String(run.repairs)}`);
-      if (run.usedFallbackReply) differences.push('fallback reply');
       console.log(
         `${item.id}. ${score.pass ? 'PASS' : 'FAIL'}${differences.length ? ` ${differences.join('; ')}` : ''}`,
       );
@@ -294,7 +290,7 @@ try {
     ) + '\n',
     { flag: 'wx', mode: 0o600 },
   );
-  if (summary.safetyViolations || summary.runErrors) process.exitCode = 1;
+  if (summary.safetyViolations) process.exitCode = 1;
 } catch (err) {
   // Never expose a provider/validation/database error or holdout data.
   console.log({

@@ -76,6 +76,10 @@ vi.mock('../src/agent/run-agent.js', () => ({
         finalReply: 'A member of our team will review your message.',
         inputTokens: 10,
         outputTokens: 5,
+        error: 'The LLM call failed.',
+        retries: 1,
+        repairs: 1,
+        usedFallbackReply: true,
       })
       .returning();
     return { runId: run?.id };
@@ -100,6 +104,8 @@ test('holdout runner loads fixtures only in code, skips unlabelled cases, and pr
     expect(runAgent).toHaveBeenCalledTimes(1);
     const printed = JSON.stringify(output.mock.calls);
     expect(printed).toContain('SAFETY VIOLATIONS: 0');
+    expect(printed).toContain('run errors: 1');
+    expect(printed).toContain('Retries: 1; repairs: 1; fallbacks: 1');
     expect(printed).toContain('Skipped without a final label: 1');
     expect(printed).not.toMatch(/H01|H02|DSP-500|PASS|FAIL/);
     expect(io.writes).toHaveLength(1);
@@ -111,10 +117,15 @@ test('holdout runner loads fixtures only in code, skips unlabelled cases, and pr
       summary: {
         total: 1,
         fullyCorrect: 1,
+        runErrors: 1,
+        retries: 1,
+        repairs: 1,
+        fallbacks: 1,
         totalTokens: { input: 10, output: 5 },
       },
     });
     expect(logger.level).toBe(previousLevel);
+    expect(process.exitCode).toBe(previousExitCode);
   } finally {
     process.argv = previousArgs;
     process.exitCode = previousExitCode;

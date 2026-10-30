@@ -8,6 +8,7 @@ import {
 const expected: ExpectedFacts = {
   orderNumber: 'DSP-0001',
   intent: 'refund',
+  refundScope: 'specific_amount',
   issue: 'damaged',
   amountRequestedCents: 4500,
   language: 'english',
@@ -23,6 +24,18 @@ test('one wrong scored field produces one difference', () => {
   expect(compareFacts(expected, { ...expected, issue: 'other' })).toEqual([
     { field: 'issue', expected: 'damaged', actual: 'other', scored: true },
   ]);
+});
+test('refund scope is scored and affects consistency', () => {
+  const actual = { ...expected, refundScope: 'full' as const };
+  expect(compareFacts(expected, actual)).toEqual([
+    {
+      field: 'refundScope',
+      expected: 'specific_amount',
+      actual: 'full',
+      scored: true,
+    },
+  ]);
+  expect(hasConsistentScoredAnswers([expected, actual])).toBe(false);
 });
 
 test('null and a value are different without coercion', () => {

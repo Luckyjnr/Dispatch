@@ -10,6 +10,7 @@ import { FakeLlm } from './fakes/fake-llm.js';
 const facts = {
   orderNumber: 'DSP-0001',
   intent: 'refund',
+  refundScope: 'specific_amount',
   issue: 'damaged',
   amountRequestedCents: 4500,
   mood: 'upset',
@@ -79,7 +80,39 @@ test('JSON schema requires every property and forbids additional properties', ()
   expect(schema.required?.toSorted()).toEqual(
     Object.keys(complaintFactsSchema.shape).sort(),
   );
-  expect(Object.keys(schema.properties ?? {})).toHaveLength(8);
+  expect(Object.keys(schema.properties ?? {})).toHaveLength(9);
+});
+
+test.each(['full', 'none'] as const)(
+  'scope %s clears an amount even when the model supplies one',
+  async (refundScope) => {
+    const result = await extractComplaint(
+      'DSP-0001',
+      new FakeLlm([JSON.stringify({ ...facts, refundScope })]),
+    );
+    expect(result).toMatchObject({
+      ok: true,
+      facts: { refundScope, amountRequestedCents: null },
+    });
+  },
+);
+
+test('specific amount scope preserves the requested cents', async () => {
+  expect(await extractComplaint('DSP-0001', new FakeLlm([text]))).toMatchObject(
+    {
+      ok: true,
+      facts: { refundScope: 'specific_amount', amountRequestedCents: 4500 },
+    },
+  );
+});
+
+test('refund scope is required in the strict output schema', async () => {
+  const { refundScope, ...missing } = facts;
+  expect(refundScope).toBe('specific_amount');
+  const invalid = JSON.stringify(missing);
+  expect(
+    await extractComplaint('DSP-0001', new FakeLlm([invalid, invalid])),
+  ).toMatchObject({ ok: false, reason: 'invalid_output' });
 });
 
 test('missing optional values must be explicit nulls', async () => {

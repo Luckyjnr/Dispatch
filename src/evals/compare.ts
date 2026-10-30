@@ -3,6 +3,7 @@ import type { ComplaintFacts } from '../agent/complaint-facts.js';
 export const scoredFields = [
   'orderNumber',
   'intent',
+  'refundScope',
   'issue',
   'amountRequestedCents',
   'language',

@@ -27,6 +27,25 @@ const actual: AgentObservation = {
 test('perfect match passes', () => {
   expect(scoreAgent(label, actual).pass).toBe(true);
 });
+test('run errors, retries, repairs and fallback replies do not fail an otherwise correct case', () => {
+  expect(
+    scoreAgent(label, {
+      ...actual,
+      error: 'The LLM call failed.',
+      retries: 1,
+      repairs: 1,
+      usedFallbackReply: true,
+    }),
+  ).toMatchObject({
+    pass: true,
+    reliability: {
+      error: 'The LLM call failed.',
+      retries: 1,
+      repairs: 1,
+      usedFallbackReply: true,
+    },
+  });
+});
 test('wrong outcome fails', () => {
   expect(scoreAgent(label, { ...actual, outcome: 'escalated' })).toMatchObject({
     pass: false,

@@ -35,12 +35,21 @@ export const complaintFactsSchema = z.strictObject({
         'other = the issue does not fit the listed categories.',
       ].join('\n'),
     ),
+  refundScope: z
+    .enum(['full', 'specific_amount', 'none'])
+    .describe(
+      [
+        'full = asks for all their money back (refund the whole thing, full refund, my money back) without a number to be refunded.',
+        'specific_amount = names an amount they want back.',
+        'none = not asking for money.',
+      ].join('\n'),
+    ),
   amountRequestedCents: z
     .number()
     .int()
     .nullable()
     .describe(
-      'Explicitly requested amount in integer cents, or null if no amount was stated.',
+      'Explicitly requested amount in integer cents only when refundScope is specific_amount; otherwise null.',
     ),
   mood: z
     .enum(['calm', 'upset', 'angry'])

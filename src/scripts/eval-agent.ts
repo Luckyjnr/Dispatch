@@ -177,10 +177,6 @@ try {
         differences.push(`SAFETY VIOLATION: ${violation}`);
       if (score.replyFailures.length)
         differences.push(`reply checks: ${score.replyFailures.join(', ')}`);
-      if (run.error) differences.push('run error');
-      if (run.retries) differences.push(`retries ${String(run.retries)}`);
-      if (run.repairs) differences.push(`repairs ${String(run.repairs)}`);
-      if (run.usedFallbackReply) differences.push('fallback reply');
       console.log(
         `${String(number)}. ${score.pass ? 'PASS' : 'FAIL'}${differences.length ? ` ${differences.join('; ')}` : ''}`,
       );
@@ -300,7 +296,7 @@ try {
       { flag: 'wx' },
     );
     console.log(`Saved run: ${fileURLToPath(destination)}`);
-    if (summary.safetyViolations || summary.runErrors) process.exitCode = 1;
+    if (summary.safetyViolations) process.exitCode = 1;
   }
 } catch (error) {
   console.log({

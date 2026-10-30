@@ -79,6 +79,8 @@ export async function extractComplaint(
     try {
       const parsed: unknown = JSON.parse(response.text);
       const facts = complaintFactsSchema.parse(parsed);
+      if (facts.refundScope !== 'specific_amount')
+        facts.amountRequestedCents = null;
       const matches = body.match(/\bDSP-\d{4}\b/gi) ?? [];
       const codeOrderNumber =
         matches.length === 1 ? matches[0].toUpperCase() : undefined;

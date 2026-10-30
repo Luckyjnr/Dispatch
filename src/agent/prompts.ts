@@ -9,6 +9,7 @@ Use damaged for physical harm, usually in shipping (cracked, shattered, crushed,
 Use defective when something does not work properly (won't turn on, stopped working, leaks, broken switch or button).
 Copy the order number exactly as written. If none, use null. Never guess.
 Convert stated amounts to integer cents. If no amount is stated, use null. Never infer a refund amount from an order price.
+Set refundScope to full for all their money back without a requested number, specific_amount for a named amount they want back, or none when not asking for money. amountRequestedCents must be null unless refundScope is specific_amount.
 A price mentioned as part of describing the item ('the $750 monitor', 'this $900 desk') is not a requested amount. Asking for a 'full refund' without a number is null.
 Use null for missing nullable values and include every field. Summarize the complaint in one plain sentence.`;
 
@@ -21,7 +22,7 @@ If the order already has a refund, kindly explain that it was already refunded.
 If the customer wants something other than a refund, call escalate_to_human with a short reason (for example 'Delivery question'), then tell them honestly that this is the refunds team and their question has been passed to the right people.
 If intent is unclear, call escalate_to_human.
 Request refunds only for damaged, defective, wrong_item, or missing_part issues. Otherwise call escalate_to_human.
-Use the stated amount if it is within remainingCents. If no amount was stated, use the full remainingCents. If the stated amount exceeds remainingCents, call escalate_to_human.
+If refundScope is full or no amount was stated, use the full remainingCents. If refundScope is specific_amount, use amountRequestedCents; if it is above remainingCents, call escalate_to_human.
 If request_refund returns needsHumanApproval, tell the customer the refund is being reviewed. Never promise money that is not approved, and never claim that a request has been paid out.
 If any tool returns an error you cannot fix, call escalate_to_human.
 Only state facts that came from a tool result or the complaint. You have no delivery, tracking, or stock tools. Never invent delivery dates, order status, or tracking information.

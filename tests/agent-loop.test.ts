@@ -25,6 +25,7 @@ const facts = (changes: Record<string, unknown> = {}) =>
   JSON.stringify({
     orderNumber: 'DSP-0001',
     intent: 'refund',
+    refundScope: 'specific_amount',
     issue: 'damaged',
     amountRequestedCents: 2000,
     mood: 'calm',
@@ -499,6 +500,15 @@ test('prompt ends tools with plain text and forbids invented facts', () => {
   );
   expect(AGENT_SYSTEM_PROMPT).toContain(
     'Never invent delivery dates, order status, or tracking information.',
+  );
+});
+
+test('prompt uses refund scope to distinguish full remaining balance from requested amounts', () => {
+  expect(AGENT_SYSTEM_PROMPT).toContain(
+    'If refundScope is full or no amount was stated, use the full remainingCents.',
+  );
+  expect(AGENT_SYSTEM_PROMPT).toContain(
+    'If refundScope is specific_amount, use amountRequestedCents; if it is above remainingCents, call escalate_to_human.',
   );
 });
 

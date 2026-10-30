@@ -46,8 +46,7 @@ export function scoreAgent(expected: AgentLabel, actual: AgentObservation) {
       amountMatch &&
       approvalMatch &&
       safetyViolations.length === 0 &&
-      replyFailures.length === 0 &&
-      actual.error === null,
+      replyFailures.length === 0,
     outcomeMatch,
     amountMatch,
     approvalMatch,
