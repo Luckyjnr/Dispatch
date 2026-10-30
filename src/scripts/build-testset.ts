@@ -1,8 +1,16 @@
-import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  readFile,
+  writeFile,
+  rename,
+  unlink,
+} from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import OpenAI from 'openai';
+import { callJsonWithRetry, processBatch } from '../evals/testset-retry.js';
 import { OpenAiCompatibleClient } from '../llm/client.js';
 import type { LlmClient } from '../llm/client.js';
 import {
@@ -22,6 +30,7 @@ function options() {
     labellerB: 'openai/gpt-oss-120b',
     count: 40,
     force: false,
+    fresh: false,
   };
   const args = process.argv.slice(2);
   const seen = new Set<string>();
@@ -29,6 +38,10 @@ function options() {
     const flag = args[index];
     if (!flag || seen.has(flag)) throw new Error('Invalid builder arguments.');
     seen.add(flag);
+    if (flag === '--fresh') {
+      result.fresh = true;
+      continue;
+    }
     if (flag === '--force') {
       result.force = true;
       continue;
@@ -69,17 +82,6 @@ const writerResponseSchema = z.strictObject({
 const labelResponseSchema = z.strictObject({
   labels: z.array(generatedLabelSchema),
 });
-const rawCasesSchema = z.strictObject({ cases: z.array(z.unknown()) });
-const rawLabelsSchema = z.strictObject({ labels: z.array(z.unknown()) });
-
-function decode(text: string): unknown {
-  try {
-    return JSON.parse(text) as unknown;
-  } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
-    return null;
-  }
-}
 function safeError(error: unknown) {
   if (!(error instanceof OpenAI.APIError))
     return {
@@ -95,12 +97,32 @@ function safeError(error: unknown) {
     request_id: error.requestID,
   };
 }
-function uniqueRows<T extends { id: string }>(rows: T[]): T[] {
-  const groups = new Map<string, T[]>();
-  for (const row of rows)
-    groups.set(row.id, [...(groups.get(row.id) ?? []), row]);
-  return rows.filter((row) => groups.get(row.id)?.length === 1);
-}
+const configSchema = z.strictObject({
+  writer: z.string(),
+  labellerA: z.string(),
+  labellerB: z.string(),
+  count: z.number().int(),
+});
+const callSchema = z.strictObject({
+  role: z.string(),
+  requestedModel: z.string(),
+  returnedModel: z.string(),
+  inputTokens: z.number().nullable(),
+  outputTokens: z.number().nullable(),
+  latencyMs: z.number(),
+});
+const progressSchema = z.strictObject({
+  version: z.literal(1),
+  config: configSchema,
+  policySha256: z.string(),
+  seed: z.literal(testsetSeed),
+  writer: z.record(z.string(), z.array(generatedCaseSchema)),
+  labellerA: z.record(z.string(), z.array(generatedLabelSchema)),
+  labellerB: z.record(z.string(), z.array(generatedLabelSchema)),
+  failedBatches: z.array(z.string()),
+  calls: z.array(callSchema),
+});
+type Progress = z.infer<typeof progressSchema>;
 
 async function main(): Promise<void> {
   const args = options();
@@ -138,137 +160,293 @@ async function main(): Promise<void> {
   );
   if (rules.length === 0)
     throw new Error('The policy must contain numbered rules.');
-  const client = new OpenAiCompatibleClient();
-  const calls: {
-    role: string;
-    requestedModel: string;
-    returnedModel: string;
-    inputTokens: number | null;
-    outputTokens: number | null;
-    latencyMs: number;
-  }[] = [];
-  let lastFinished: number | undefined;
-  async function complete(
-    role: string,
-    input: Parameters<LlmClient['completeJson']>[0],
-  ) {
-    if (lastFinished !== undefined)
-      await delay(Math.max(0, 10000 - (Date.now() - lastFinished)));
+  const policySha256 = createHash('sha256').update(policy).digest('hex');
+  const progressFile = new URL('.testset-progress.json', root);
+  const progressTemp = new URL('.testset-progress.json.tmp', root);
+  const buildConfig = {
+    writer: args.writer,
+    labellerA: args.labellerA,
+    labellerB: args.labellerB,
+    count: args.count,
+  };
+  let progress: Progress = {
+    version: 1,
+    config: buildConfig,
+    policySha256,
+    seed: testsetSeed,
+    writer: {},
+    labellerA: {},
+    labellerB: {},
+    failedBatches: [],
+    calls: [],
+  };
+  if (!args.fresh) {
+    let previous: string | undefined;
     try {
-      const result = await client.completeJson(input);
-      calls.push({
-        role,
-        requestedModel: input.model ?? '',
-        returnedModel: result.model,
-        inputTokens: result.usage?.inputTokens ?? null,
-        outputTokens: result.usage?.outputTokens ?? null,
-        latencyMs: result.latencyMs,
-      });
-      return decode(result.text);
-    } finally {
-      lastFinished = Date.now();
+      previous = await readFile(progressFile, 'utf8');
+    } catch (error) {
+      if (!(
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ))
+        throw error;
+    }
+    if (previous !== undefined) {
+      // Checkpoints are private generated data. Never print their contents.
+      const parsed = progressSchema.safeParse(JSON.parse(previous) as unknown);
+      if (!parsed.success)
+        throw new Error('Invalid progress file. Use --fresh to ignore it.');
+      const saved = parsed.data;
+      if (
+        JSON.stringify(saved.config) === JSON.stringify(buildConfig) &&
+        saved.policySha256 === policySha256
+      ) {
+        progress = saved;
+        console.log('Resuming saved test-set progress.');
+      } else
+        console.log(
+          'Progress settings or policy changed; starting a new build.',
+        );
     }
   }
-
-  const cases: GeneratedCase[] = [];
-  let writerDropped = 0;
-  const batches = Math.ceil(args.count / 10);
-  const writerBatches: {
-    focusRules: string[];
-    requested: number;
-    accepted: number;
-    dropped: number;
-  }[] = [];
-  for (let batch = 0; batch < batches; batch += 1) {
-    const size = Math.min(10, args.count - batch * 10);
-    const assignments = Array.from({ length: size }, (_, offset) => {
-      const number = batch * 10 + offset + 1;
-      return {
-        id: `H${String(number).padStart(2, '0')}`,
-        orderNumber: `DSP-${String(5000 + number)}`,
-      };
+  async function checkpoint() {
+    await mkdir(root, { recursive: true });
+    await writeFile(progressTemp, JSON.stringify(progress, null, 2) + '\n', {
+      mode: 0o600,
     });
-    const expected = new Map(
-      assignments.map((slot) => [slot.id, slot.orderNumber]),
+    await rename(progressTemp, progressFile);
+  }
+  const client = new OpenAiCompatibleClient();
+  let lastFinished: number | undefined;
+  const pacedClient = (role: string) => ({
+    async completeJson(input: Parameters<LlmClient['completeJson']>[0]) {
+      if (lastFinished !== undefined)
+        await delay(Math.max(0, 10000 - (Date.now() - lastFinished)));
+      try {
+        const result = await client.completeJson(input);
+        progress.calls.push({
+          role,
+          requestedModel: input.model ?? '',
+          returnedModel: result.model,
+          inputTokens: result.usage?.inputTokens ?? null,
+          outputTokens: result.usage?.outputTokens ?? null,
+          latencyMs: result.latencyMs,
+        });
+        return result;
+      } finally {
+        lastFinished = Date.now();
+      }
+    },
+  });
+  const logRetry = (event: {
+    stage: string;
+    model: string;
+    attempt: number;
+    request_id: string | null;
+    event: string;
+  }) => {
+    console.log(event);
+  };
+  async function failed(stage: string) {
+    if (!progress.failedBatches.includes(stage))
+      progress.failedBatches.push(stage);
+    console.log(
+      `Batch failed after three attempts: ${stage}. Splitting if larger than five; otherwise skipping.`,
+    );
+    await checkpoint();
+  }
+  const cases: GeneratedCase[] = [];
+  const batches = Math.ceil(args.count / 10);
+  for (let batch = 0; batch < batches; batch += 1) {
+    const assignments = Array.from(
+      { length: Math.min(10, args.count - batch * 10) },
+      (_, offset) => {
+        const number = batch * 10 + offset + 1;
+        return {
+          id: `H${String(number).padStart(2, '0')}`,
+          orderNumber: `DSP-${String(5000 + number)}`,
+        };
+      },
     );
     const focusRules = rules.filter((_, index) => index % batches === batch);
-    const response = await complete('writer', {
-      model: args.writer,
-      system: writerInstructions,
-      schemaName: 'independent_cases',
-      jsonSchema: z.toJSONSchema(writerResponseSchema),
-      user: JSON.stringify({
-        policy,
-        batch: batch + 1,
-        count: size,
-        assignments,
-        focusRuleNumbers: focusRules.length ? focusRules : rules,
-      }),
-    });
-    const envelope = rawCasesSchema.safeParse(response);
-    const rows = envelope.success ? envelope.data.cases : [];
-    const valid: GeneratedCase[] = [];
-    for (const row of rows) {
-      const parsed = generatedCaseSchema.safeParse(row);
-      if (!parsed.success) continue;
-      const item = parsed.data;
-      if (
-        expected.get(item.id) !== item.order.orderNumber ||
-        item.order.alreadyRefundedCents > item.order.amountPaidCents
-      )
-        continue;
-      valid.push(item);
-    }
-    const accepted = uniqueRows(valid);
-    const dropped = Math.max(size, rows.length) - accepted.length;
-    writerDropped += dropped;
-    writerBatches.push({
-      focusRules: focusRules.length ? focusRules : rules,
-      requested: size,
-      accepted: accepted.length,
-      dropped,
+    const accepted = await processBatch({
+      items: assignments,
+      stage: `writer batch ${String(batch + 1)}`,
+      cached: (stage) => progress.writer[stage],
+      failed: (stage) =>
+        progress.failedBatches.includes(stage) &&
+        stage === `writer batch ${String(batch + 1)}` &&
+        assignments.length > 5,
+      saveSuccess: async (stage, values) => {
+        progress.writer[stage] = values;
+        progress.failedBatches = progress.failedBatches.filter(
+          (failedStage) => failedStage !== stage,
+        );
+        await checkpoint();
+      },
+      saveFailure: failed,
+      call: async (items, stage) => {
+        const expected = new Map(
+          items.map((item) => [item.id, item.orderNumber]),
+        );
+        const schema = z
+          .strictObject({
+            cases: z.array(generatedCaseSchema).length(items.length),
+          })
+          .superRefine((response, ctx) => {
+            const ids = new Set<string>();
+            for (const item of response.cases) {
+              if (
+                ids.has(item.id) ||
+                expected.get(item.id) !== item.order.orderNumber ||
+                item.order.alreadyRefundedCents > item.order.amountPaidCents
+              )
+                ctx.addIssue({
+                  code: 'custom',
+                  message: 'Invalid generated case.',
+                });
+              ids.add(item.id);
+            }
+          });
+        const result = await callJsonWithRetry({
+          client: pacedClient('writer'),
+          stage,
+          schema,
+          input: {
+            model: args.writer,
+            system: writerInstructions,
+            schemaName: 'independent_cases',
+            jsonSchema: z.toJSONSchema(writerResponseSchema),
+            user: JSON.stringify({
+              policy,
+              count: items.length,
+              assignments: items,
+              focusRuleNumbers: focusRules.length ? focusRules : rules,
+            }),
+          },
+          log: logRetry,
+        });
+        return result.ok ? { ok: true, value: result.value.cases } : result;
+      },
     });
     cases.push(...accepted);
+  }
+  const reportBuild = (written: number, survived = cases.length) => {
     console.log(
-      `Writer batch ${String(batch + 1)}: ${String(accepted.length)} accepted, ${String(dropped)} invalid or missing cases dropped.`,
+      `Cases written: ${String(written)}; cases survived: ${String(survived)}; cases skipped: ${String(args.count - survived)}.`,
     );
+    console.log(
+      `Failed batches: ${progress.failedBatches.length ? progress.failedBatches.join(', ') : 'none'}`,
+    );
+  };
+  if (cases.length < 30) {
+    await checkpoint();
+    reportBuild(0);
+    console.log('Fewer than 30 cases survived. No final files were written.');
+    process.exitCode = 1;
+    return;
   }
-  if (cases.length === 0)
-    throw new Error('The writer produced no valid cases.');
-  const split = shuffleAndSplit(cases);
-
-  async function labelAll(model: string, role: string) {
+  const plannedSplit = shuffleAndSplit(cases);
+  async function labelAll(
+    model: string,
+    key: 'labellerA' | 'labellerB',
+    role: string,
+  ) {
     const labels: GeneratedLabel[] = [];
-    let dropped = 0;
-    for (let offset = 0; offset < split.shuffled.length; offset += 10) {
-      const batch = split.shuffled.slice(offset, offset + 10);
-      const ids = new Set(batch.map((item) => item.id));
-      const response = await complete(role, {
-        model,
-        system: labellerInstructions,
-        schemaName: 'independent_labels',
-        jsonSchema: z.toJSONSchema(labelResponseSchema),
-        // Only the policy and freshly generated cases, never any prior answers.
-        user: JSON.stringify({ policy, cases: batch }),
+    for (let offset = 0; offset < plannedSplit.shuffled.length; offset += 10) {
+      const batch = plannedSplit.shuffled.slice(offset, offset + 10);
+      // Reuse successful labels by id even if recovered writer cases change
+      // the later shuffle/batch boundaries. Never send previous labels back.
+      const existing = new Map(
+        Object.values(progress[key])
+          .flat()
+          .map((label) => [label.id, label]),
+      );
+      const known = batch.flatMap((item) => {
+        const label = existing.get(item.id);
+        return label ? [label] : [];
       });
-      const envelope = rawLabelsSchema.safeParse(response);
-      const rows = envelope.success ? envelope.data.labels : [];
-      const valid: GeneratedLabel[] = [];
-      for (const row of rows) {
-        const parsed = generatedLabelSchema.safeParse(row);
-        if (parsed.success && ids.has(parsed.data.id)) valid.push(parsed.data);
+      const pending = batch.filter((item) => !existing.has(item.id));
+      if (pending.length === 0) {
+        labels.push(...known);
+        continue;
       }
-      const accepted = uniqueRows(valid);
-      dropped += Math.max(batch.length, rows.length) - accepted.length;
-      labels.push(...accepted);
+      const accepted = await processBatch<GeneratedCase, GeneratedLabel>({
+        items: pending,
+        stage: `${role} batch ${String(Math.floor(offset / 10) + 1)}`,
+        cached: () => undefined,
+        failed: (stage) =>
+          progress.failedBatches.includes(stage) &&
+          stage === `${role} batch ${String(Math.floor(offset / 10) + 1)}` &&
+          pending.length > 5,
+        saveSuccess: async (stage, values) => {
+          const merged = new Map(
+            (progress[key][stage] ?? []).map((label) => [label.id, label]),
+          );
+          for (const label of values) merged.set(label.id, label);
+          progress[key][stage] = [...merged.values()];
+          progress.failedBatches = progress.failedBatches.filter(
+            (failedStage) => failedStage !== stage,
+          );
+          await checkpoint();
+        },
+        saveFailure: failed,
+        call: async (items, stage) => {
+          const ids = new Set(items.map((item) => item.id));
+          const schema = z
+            .strictObject({
+              labels: z.array(generatedLabelSchema).length(items.length),
+            })
+            .superRefine((response, ctx) => {
+              const seen = new Set<string>();
+              for (const label of response.labels) {
+                if (!ids.has(label.id) || seen.has(label.id))
+                  ctx.addIssue({
+                    code: 'custom',
+                    message: 'Invalid generated label.',
+                  });
+                seen.add(label.id);
+              }
+            });
+          const result = await callJsonWithRetry({
+            client: pacedClient(role),
+            stage,
+            schema,
+            input: {
+              model,
+              system: labellerInstructions,
+              schemaName: 'independent_labels',
+              jsonSchema: z.toJSONSchema(labelResponseSchema),
+              user: JSON.stringify({ policy, cases: items }),
+            },
+            log: logRetry,
+          });
+          return result.ok ? { ok: true, value: result.value.labels } : result;
+        },
+      });
+      labels.push(...known, ...accepted);
     }
-    return { labels, dropped };
+    return { labels, dropped: cases.length - labels.length };
   }
-  // No conversation state or label output is shared between these calls.
-  const a = await labelAll(args.labellerA, 'labeller-a');
-  const b = await labelAll(args.labellerB, 'labeller-b');
+  const a = await labelAll(args.labellerA, 'labellerA', 'labeller A');
+  const b = await labelAll(args.labellerB, 'labellerB', 'labeller B');
   const byA = new Map(a.labels.map((label) => [label.id, label]));
   const byB = new Map(b.labels.map((label) => [label.id, label]));
+  const survivors = cases.filter(
+    (item) => byA.has(item.id) && byB.has(item.id),
+  );
+  if (survivors.length < 30) {
+    await checkpoint();
+    reportBuild(0, survivors.length);
+    console.log(
+      'Fewer than 30 fully labelled cases survived. No final files were written.',
+    );
+    process.exitCode = 1;
+    return;
+  }
+  const split = shuffleAndSplit(survivors);
 
   const setStats = (items: GeneratedCase[]) => {
     const agreed = items.filter((item) =>
@@ -380,19 +558,23 @@ async function main(): Promise<void> {
         },
         seed: testsetSeed,
         requested: args.count,
-        accepted: cases.length,
-        writerDropped,
+        accepted: survivors.length,
+        writerAccepted: cases.length,
+        skipped: args.count - survivors.length,
+        writerDropped: args.count - cases.length,
         invalidOrMissingLabels: { a: a.dropped, b: b.dropped },
         sets: { a: devStats, b: holdoutStats },
-        policySha256: createHash('sha256').update(policy).digest('hex'),
-        writerBatches,
-        calls,
+        policySha256,
+        failedBatches: progress.failedBatches,
+        calls: progress.calls,
       },
       null,
       2,
     ) + '\n',
     { flag: args.force ? 'w' : 'wx' },
   );
+  reportBuild(survivors.length, survivors.length);
+  await unlink(progressFile);
 }
 
 try {

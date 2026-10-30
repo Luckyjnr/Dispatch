@@ -10,3 +10,5 @@ logs/
 .pnpm-store/
 evals/extract/runs/
 evals/agent/runs/
+evals/.testset-progress.json
+evals/.testset-progress.json.tmp
