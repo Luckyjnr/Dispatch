@@ -17,6 +17,7 @@ import {
 } from '../evals/testset-retry.js';
 import { OpenAiCompatibleClient } from '../llm/client.js';
 import type { LlmClient } from '../llm/client.js';
+import { resumeStages } from '../evals/testset-resume.js';
 import {
   generatedCaseSchema,
   generatedLabelSchema,
@@ -219,14 +220,39 @@ async function main(): Promise<void> {
       if (!parsed.success)
         throw new Error('Invalid progress file. Use --fresh to ignore it.');
       const saved = parsed.data;
-      if (
-        JSON.stringify(saved.config) === JSON.stringify(buildConfig) &&
-        saved.policySha256 === policySha256
-      ) {
-        progress = saved;
-        report('Resuming saved test-set progress.');
-      } else
-        report('Progress settings or policy changed; starting a new build.');
+      const kept = resumeStages(
+        saved.config,
+        buildConfig,
+        saved.policySha256 === policySha256,
+      );
+      const roles = {
+        writer: 'writer',
+        labellerA: 'labeller A',
+        labellerB: 'labeller B',
+      } as const;
+      for (const key of ['writer', 'labellerA', 'labellerB'] as const) {
+        context.stage = `resume ${roles[key]}`;
+        context.model = buildConfig[key];
+        report(
+          `${kept[key] ? 'Kept' : 'Dropped'} saved ${roles[key]} ${key === 'writer' ? 'cases' : 'labels'}.`,
+        );
+      }
+      progress = {
+        ...progress,
+        writer: kept.writer ? saved.writer : {},
+        labellerA: kept.labellerA ? saved.labellerA : {},
+        labellerB: kept.labellerB ? saved.labellerB : {},
+        failedBatches: saved.failedBatches.filter((stage) =>
+          (Object.keys(roles) as (keyof typeof roles)[]).some(
+            (key) => kept[key] && stage.startsWith(`${roles[key]} batch `),
+          ),
+        ),
+        calls: saved.calls.filter((call) =>
+          (Object.keys(roles) as (keyof typeof roles)[]).some(
+            (key) => kept[key] && call.role === roles[key],
+          ),
+        ),
+      };
     }
   }
   async function checkpoint() {
