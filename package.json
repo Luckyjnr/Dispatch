@@ -33,7 +33,8 @@
     "eval:extract": "tsx src/scripts/eval-extract.ts",
     "agent:one": "tsx src/scripts/agent-one.ts",
     "eval:agent": "tsx src/scripts/eval-agent.ts",
-    "testset:build": "tsx src/scripts/build-testset.ts"
+    "testset:build": "tsx src/scripts/build-testset.ts",
+    "eval:testset": "tsx src/scripts/eval-testset.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

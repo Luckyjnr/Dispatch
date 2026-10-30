@@ -1,0 +1,12 @@
+{
+  "H03": {
+    "outcome": "escalated",
+    "refundAmountCents": null,
+    "reason": "Asked for $450 on a $50 order; rule 3.5. Labeller A misread $450 as $45."
+  },
+  "H38": {
+    "outcome": "refund_requested",
+    "refundAmountCents": 50001,
+    "reason": "Asked for exactly what was left ($500.01); rule 3.2; over $500 so approval (5.1). Labeller A misread $500.01 as $500.00."
+  }
+}
