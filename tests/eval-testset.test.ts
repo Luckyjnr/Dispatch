@@ -35,6 +35,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
           },
           complaint: `DSP-500${String(number)}`,
         }));
+      } else if (
+        path.endsWith('/holdout/labels-a.json') ||
+        path.endsWith('/holdout/labels-b.json')
+      ) {
+        data = [];
       } else if (path.endsWith('/holdout/agreed.json')) {
         data = [{ id: 'H01', outcome: 'escalated', refundAmountCents: null }];
       } else if (path.endsWith('/holdout/resolved.json')) {

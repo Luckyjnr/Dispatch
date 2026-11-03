@@ -87,6 +87,7 @@ try {
   const labels = await loadFinalLabels(
     directory,
     config.APPROVAL_THRESHOLD_CENTS,
+    cases,
   );
   const metadata = parseEvalData(
     z.object({

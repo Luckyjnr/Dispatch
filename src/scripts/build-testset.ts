@@ -1,4 +1,11 @@
 import {
+  evaluateLabelSet,
+  agreementReport,
+  recomputeSavedAgreement,
+} from '../evals/testset-agreement.js';
+import { loadResolvedLabels } from '../evals/testset-labels.js';
+import { EvalSetupError } from '../evals/setup-error.js';
+import {
   access,
   mkdir,
   readFile,
@@ -30,7 +37,6 @@ import {
   generatedLabelSchema,
   storedLabelSchema,
   normalizeLabel,
-  labelsAgree,
   shuffleAndSplit,
   testsetSeed,
   type GeneratedCase,
@@ -61,6 +67,7 @@ function options() {
     force: false,
     fresh: false,
     relabel: false,
+    agreementOnly: false,
   };
   const args = process.argv.slice(2);
   const seen = new Set<string>();
@@ -68,6 +75,10 @@ function options() {
     const flag = args[index];
     if (!flag || seen.has(flag)) throw new Error('Invalid builder arguments.');
     seen.add(flag);
+    if (flag === '--agreement-only') {
+      result.agreementOnly = true;
+      continue;
+    }
     if (flag === '--relabel') {
       result.relabel = true;
       continue;
@@ -118,6 +129,7 @@ const labelResponseSchema = z.strictObject({
   labels: z.array(generatedLabelSchema),
 });
 function safeError(error: unknown) {
+  if (error instanceof EvalSetupError) return { message: error.message };
   if (error instanceof SavedCasesError) return { message: error.message };
   if (!(error instanceof OpenAI.APIError))
     return {
@@ -169,6 +181,23 @@ async function main(): Promise<void> {
   if (args.relabel && args.fresh)
     throw new Error('--relabel cannot be combined with --fresh.');
   const root = new URL('../../evals/', import.meta.url);
+  if (args.agreementOnly) {
+    if (args.relabel || args.fresh)
+      throw new EvalSetupError(
+        '--agreement-only cannot be combined with --relabel or --fresh.',
+      );
+    const result = await recomputeSavedAgreement(
+      root,
+      config.APPROVAL_THRESHOLD_CENTS,
+    );
+    context.stage = 'agreement';
+    context.model = [result.models.labellerA, result.models.labellerB].join(
+      ', ',
+    );
+    for (const value of agreementReport('A', result.dev)) report(value);
+    for (const value of agreementReport('B', result.holdout)) report(value);
+    return;
+  }
   const devDirectory = new URL('dev/', root);
   const holdoutDirectory = new URL('holdout/', root);
   const protectedFile = new URL('cases.json', holdoutDirectory);
@@ -622,69 +651,23 @@ async function main(): Promise<void> {
     }
     const split = savedSplit ?? shuffleAndSplit(survivors);
 
-    const setStats = (items: GeneratedCase[]) => {
-      const agreed = items.filter((item) =>
-        labelsAgree(byA.get(item.id), byB.get(item.id)),
-      ).length;
-      return {
-        cases: items.length,
-        agreed,
-        disagreements: items.length - agreed,
-        agreementRate: items.length ? agreed / items.length : 0,
-      };
-    };
-    const allowedRuleNumbers = new Set([
-      ...rules,
-      ...rules.map((rule) => rule.split('.')[0]),
-    ]);
+    const inputs = { a: a.labels, b: b.labels, agreed: [] };
+    const devResult = evaluateLabelSet(
+      split.dev,
+      { ...inputs, resolved: await loadResolvedLabels(devDirectory) },
+      config.APPROVAL_THRESHOLD_CENTS,
+    );
+    const holdoutResult = evaluateLabelSet(
+      split.holdout,
+      { ...inputs, resolved: await loadResolvedLabels(holdoutDirectory) },
+      config.APPROVAL_THRESHOLD_CENTS,
+    );
+    const devStats = devResult.stats;
+    const holdoutStats = holdoutResult.stats;
     context.stage = 'agreement';
     context.model = [args.labellerA, args.labellerB].join(', ');
-    const devStats = setStats(split.dev);
-    const holdoutStats = setStats(split.holdout);
-    for (const item of split.dev) {
-      const labelA = byA.get(item.id);
-      const labelB = byB.get(item.id);
-      if (!labelsAgree(labelA, labelB))
-        report(
-          JSON.stringify(
-            {
-              set: 'A',
-              case: item,
-              labelA: labelA ?? null,
-              labelB: labelB ?? null,
-            },
-            null,
-            2,
-          ),
-        );
-    }
-    // Holdout reporting is deliberately allowlisted: only counts and cited rule
-    // numbers, never cases, ids, outcomes, amounts, explanations, or raw labels.
-    for (const item of split.holdout) {
-      const labelA = byA.get(item.id);
-      const labelB = byB.get(item.id);
-      if (!labelsAgree(labelA, labelB)) {
-        const cited = (label: GeneratedLabel | undefined) =>
-          label?.rules.flatMap((rule) =>
-            (rule.match(/\b\d+(?:\.\d+)*\b/g) ?? []).filter((number) =>
-              allowedRuleNumbers.has(number),
-            ),
-          ) ?? [];
-        report(
-          JSON.stringify({
-            set: 'B disagreement',
-            rulesA: cited(labelA),
-            rulesB: cited(labelB),
-          }),
-        );
-      }
-    }
-    report(
-      `Set A (dev): ${String(devStats.cases)} cases, ${String(devStats.agreed)} agreed, ${String(devStats.disagreements)} disagreements; agreement ${(devStats.agreementRate * 100).toFixed(1)}%.`,
-    );
-    report(
-      `Set B (holdout): ${String(holdoutStats.cases)} cases, ${String(holdoutStats.agreed)} agreed, ${String(holdoutStats.disagreements)} disagreements; agreement ${(holdoutStats.agreementRate * 100).toFixed(1)}%.`,
-    );
+    for (const value of agreementReport('A', devResult)) report(value);
+    for (const value of agreementReport('B', holdoutResult)) report(value);
 
     async function writeSet(
       directory: URL,
@@ -692,20 +675,8 @@ async function main(): Promise<void> {
       skipCases = false,
     ) {
       const ids = new Set(items.map((item) => item.id));
-      const agreed = items.flatMap((item) => {
-        const labelA = byA.get(item.id);
-        return labelA && labelsAgree(labelA, byB.get(item.id))
-          ? [
-              {
-                ...labelA,
-                needsApproval:
-                  labelA.outcome === 'refund_requested' &&
-                  labelA.refundAmountCents !== null &&
-                  labelA.refundAmountCents > config.APPROVAL_THRESHOLD_CENTS,
-              },
-            ]
-          : [];
-      });
+      const result = directory === devDirectory ? devResult : holdoutResult;
+      const agreed = result.agreed;
       await mkdir(directory, { recursive: true });
       if (!skipCases && !args.relabel) {
         await writeFile(
@@ -722,6 +693,11 @@ async function main(): Promise<void> {
           agreed,
         },
         args.force || args.relabel,
+      );
+      await writeFile(
+        new URL('final.json', directory),
+        JSON.stringify(result.final, null, 2) + '\n',
+        { flag: args.force || args.relabel ? 'w' : 'wx', mode: 0o600 },
       );
     }
     context.stage = 'write results';
