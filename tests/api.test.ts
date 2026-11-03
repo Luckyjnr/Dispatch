@@ -16,6 +16,7 @@ import {
 import { requestRefund } from '../src/refunds/service.js';
 import { runAgent } from '../src/agent/run-agent.js';
 import { verifyPassword } from '../src/auth/passwords.js';
+import { logger } from '../src/lib/logger.js';
 import { testDb } from './db-helper.js';
 import { FakeGateway } from './fakes/fake-gateway.js';
 import { FakeLlm } from './fakes/fake-llm.js';
@@ -357,3 +358,55 @@ test('unexpected errors never return driver, provider or holdout details', async
     },
   });
 });
+
+test.each([false, true])(
+  'API logs expected refusals at info and allowlisted Postgres diagnostics (wrapped: %s)',
+  async (wrapped) => {
+    const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    const errorLog = vi
+      .spyOn(logger, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      expect((await app.request('/api/me')).status).toBe(401);
+      expect(info).toHaveBeenCalledWith(
+        { code: 'UNAUTHENTICATED' },
+        'API request refused',
+      );
+      expect(errorLog).not.toHaveBeenCalled();
+      const pg = {
+        code: '23505',
+        constraint: 'users_email_unique',
+        message: 'private message',
+        query: 'private SQL',
+        parameters: ['private body'],
+      };
+      const failure = Object.assign(
+        new Error('private message'),
+        wrapped ? { cause: pg } : pg,
+      );
+      app = createApp({ gateway, latestTest: () => Promise.reject(failure) });
+      const cookie = await signIn();
+      expect(
+        (
+          await app.request('/api/dashboard/summary', {
+            headers: { Cookie: cookie },
+          })
+        ).status,
+      ).toBe(500);
+      expect(errorLog).toHaveBeenCalledWith(
+        {
+          err: {
+            errorClass: 'Error',
+            code: '23505',
+            constraint: 'users_email_unique',
+          },
+        },
+        'API request failed',
+      );
+      expect(JSON.stringify(errorLog.mock.calls)).not.toContain('private');
+    } finally {
+      info.mockRestore();
+      errorLog.mockRestore();
+    }
+  },
+);

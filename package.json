@@ -10,6 +10,9 @@
   },
   "scripts": {
     "dev": "tsx watch src/scripts/check-db.ts",
+    "web:dev": "pnpm --filter @dispatch/web dev",
+    "web:build": "pnpm --filter @dispatch/web build",
+    "web:lint": "pnpm --filter @dispatch/web lint",
     "api:dev": "tsx watch src/api/server.ts",
     "api:start": "node dist/src/api/server.js",
     "demo:prepare": "tsx src/scripts/demo-prepare.ts",

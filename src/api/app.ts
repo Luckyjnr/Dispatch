@@ -88,9 +88,35 @@ export function createApp(
     await next();
   });
   app.onError((error, c) => {
-    // Driver/provider messages and request bodies can contain credentials.
-    const err = { name: error.name };
-    logger.error({ err }, 'API request failed');
+    if (
+      (error instanceof ApiError && error.status < 500) ||
+      error instanceof RefundError
+    ) {
+      logger.info({ code: error.code }, 'API request refused');
+    } else {
+      // Only allowlisted diagnostics: driver errors can contain SQL and bodies.
+      const err: { errorClass: string; code?: string; constraint?: string } = {
+        errorClass: error.constructor.name,
+      };
+      for (const candidate of [error, error.cause]) {
+        if (
+          typeof candidate !== 'object' ||
+          candidate === null ||
+          !('code' in candidate) ||
+          typeof candidate.code !== 'string' ||
+          !/^[0-9A-Z]{5}$/.test(candidate.code)
+        )
+          continue;
+        err.code = candidate.code;
+        if (
+          'constraint' in candidate &&
+          typeof candidate.constraint === 'string'
+        )
+          err.constraint = candidate.constraint;
+        break;
+      }
+      logger.error({ err }, 'API request failed');
+    }
     if (error instanceof ApiError)
       return c.json(
         { error: { code: error.code, message: error.message } },

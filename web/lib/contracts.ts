@@ -1,0 +1,62 @@
+import { z } from 'zod';
+
+const integer = z.number().int().nonnegative();
+export const userSchema = z.object({
+  email: z.email(),
+  role: z.enum(['admin', 'viewer']),
+});
+export const summarySchema = z.object({
+  handledToday: integer,
+  refunded: z.object({ cents: integer, count: integer }),
+  waiting: z.object({ cents: integer, count: integer }),
+  outcomes: z.object({
+    refund_requested: integer,
+    escalated: integer,
+    no_refund: integer,
+    not_a_refund: integer,
+  }),
+  latestTest: z
+    .object({
+      correct: integer,
+      total: integer,
+      safetyViolations: integer,
+      date: z.iso.datetime(),
+    })
+    .nullable(),
+});
+export const approvalsSchema = z.array(
+  z.object({
+    id: z.uuid(),
+    customerName: z.string().nullable(),
+    orderNumber: z.string(),
+    amount: integer,
+    complaintText: z.string().nullable(),
+    reason: z.string(),
+  }),
+);
+export const activitySchema = z.array(
+  z.object({
+    id: z.string(),
+    kind: z.enum(['refunded', 'waiting', 'escalated', 'no_refund', 'other']),
+    message: z.string(),
+    time: z.iso.datetime(),
+  }),
+);
+export const apiErrorSchema = z.object({
+  error: z.object({ code: z.string(), message: z.string() }),
+});
+export const refundResultSchema = z.object({
+  status: z.enum([
+    'requested',
+    'pending_approval',
+    'approved',
+    'processing',
+    'succeeded',
+    'failed',
+    'rejected',
+  ]),
+});
+export type User = z.infer<typeof userSchema>;
+export type Summary = z.infer<typeof summarySchema>;
+export type Approval = z.infer<typeof approvalsSchema>[number];
+export type Activity = z.infer<typeof activitySchema>[number];
