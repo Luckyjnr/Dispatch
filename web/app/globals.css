@@ -305,8 +305,9 @@ svg {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+.brand-mark-on-dark {
   background: var(--color-ink);
-  color: var(--color-lime);
 }
 .brand-dark {
   color: white;
@@ -314,9 +315,13 @@ svg {
 .brand-dark:hover {
   color: var(--color-lime);
 }
-.brand-dark .brand-mark {
-  color: var(--color-ink);
-  background: var(--color-lime);
+.footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.footer-brand .brand {
+  font-size: inherit;
 }
 .button {
   min-height: 42px;

@@ -327,7 +327,10 @@ export default function LandingPage() {
             </div>
           </div>
           <footer>
-            <span>Dispatch. Built by Noah Lucky.</span>
+            <span className="footer-brand">
+              <Brand />
+              <span>Built by Noah Lucky.</span>
+            </span>
             <nav aria-label="Footer">
               <a href="#safety">Safety</a>
               <a href="#how">How it works</a>

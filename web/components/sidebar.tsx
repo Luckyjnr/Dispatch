@@ -13,7 +13,7 @@ const future: { label: string; icon: IconName }[] = [
 export function Sidebar() {
   return (
     <aside className="dashboard-sidebar">
-      <Brand linked={false} />
+      <Brand linked={false} markOnDark />
       <nav aria-label="Dashboard">
         <ul>
           <li>
