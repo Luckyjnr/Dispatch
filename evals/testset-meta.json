@@ -1,0 +1,177 @@
+{
+  "date": "2026-11-03T06:21:54.977Z",
+  "models": {
+    "labellerA": "qwen/qwen3.8-27b",
+    "labellerB": "openai/gpt-oss-120b",
+    "writer": "qwen/qwen3.8-27b"
+  },
+  "seed": 20261030,
+  "requested": 40,
+  "batchSize": 5,
+  "pacingMs": 20000,
+  "accepted": 40,
+  "writerAccepted": 40,
+  "skipped": 0,
+  "writerDropped": 0,
+  "invalidOrMissingLabels": {
+    "a": 0,
+    "b": 0
+  },
+  "sets": {
+    "a": {
+      "cases": 20,
+      "agreed": 18,
+      "disagreements": 2,
+      "agreementRate": 0.9,
+      "finalLabels": 20,
+      "skipped": 0,
+      "resolvedByHardRules": 0,
+      "hardRuleNumbers": []
+    },
+    "b": {
+      "cases": 20,
+      "agreed": 19,
+      "disagreements": 1,
+      "agreementRate": 0.95,
+      "finalLabels": 20,
+      "skipped": 0,
+      "resolvedByHardRules": 1,
+      "hardRuleNumbers": [
+        "4.2"
+      ]
+    }
+  },
+  "policySha256": "ab68fd3b142537a7598c1da8fbe8a7254b6582ae831306f838a78db32b7024e9",
+  "failedBatches": [],
+  "calls": [
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1962,
+      "outputTokens": 470,
+      "latencyMs": 1963
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1962,
+      "outputTokens": 456,
+      "latencyMs": 1673
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1946,
+      "outputTokens": 845,
+      "latencyMs": 2278
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1983,
+      "outputTokens": 615,
+      "latencyMs": 1787
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1985,
+      "outputTokens": 710,
+      "latencyMs": 2018
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1963,
+      "outputTokens": 615,
+      "latencyMs": 1773
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1978,
+      "outputTokens": 574,
+      "latencyMs": 1718
+    },
+    {
+      "role": "labeller A",
+      "requestedModel": "qwen/qwen3.8-27b",
+      "returnedModel": "qwen/qwen3.8-27b",
+      "inputTokens": 1954,
+      "outputTokens": 540,
+      "latencyMs": 1610
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2184,
+      "outputTokens": 1125,
+      "latencyMs": 2778
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2189,
+      "outputTokens": 1616,
+      "latencyMs": 3818
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2172,
+      "outputTokens": 1216,
+      "latencyMs": 3036
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2206,
+      "outputTokens": 1311,
+      "latencyMs": 3227
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2210,
+      "outputTokens": 1598,
+      "latencyMs": 3957
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2194,
+      "outputTokens": 1326,
+      "latencyMs": 3298
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2194,
+      "outputTokens": 1276,
+      "latencyMs": 3056
+    },
+    {
+      "role": "labeller B",
+      "requestedModel": "openai/gpt-oss-120b",
+      "returnedModel": "openai/gpt-oss-120b",
+      "inputTokens": 2182,
+      "outputTokens": 1175,
+      "latencyMs": 3484
+    }
+  ],
+  "agreementUpdatedAt": "2026-11-03T06:36:07.831Z"
+}
