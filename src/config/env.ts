@@ -7,6 +7,16 @@ if (existsSync('.env')) loadEnvFile('.env');
 
 const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
 const schema = z.object({
+  API_PORT: z.coerce.number().int().min(1).max(65535).default(4000),
+  WEB_ORIGIN: z
+    .url()
+    .refine((value) => {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) && value === url.origin;
+    })
+    .default('http://localhost:3000'),
+  ADMIN_EMAIL: z.email().trim().toLowerCase(),
+  ADMIN_PASSWORD: z.string().min(12).max(1024),
   NODE_ENV: z.enum(['development', 'test', 'production']),
   LOG_LEVEL: z.enum([
     'fatal',

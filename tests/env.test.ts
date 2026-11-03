@@ -36,3 +36,16 @@ test('config accepts a placeholder test key', async () => {
   const { config } = await import('../src/config/env.js');
   expect(config.STRIPE_SECRET_KEY).toBe('sk_test_xxx');
 });
+
+test('administrator password must have at least twelve characters without printing it', async () => {
+  vi.resetModules();
+  vi.stubEnv('ADMIN_PASSWORD', 'short-value');
+  const error: unknown = await import('../src/config/env.js').catch(
+    (err: unknown) => err,
+  );
+  expect(error).toBeInstanceOf(Error);
+  if (!(error instanceof Error))
+    throw new Error('Expected password configuration validation to fail');
+  expect(error.message).toContain('ADMIN_PASSWORD');
+  expect(error.message).not.toContain('short-value');
+});

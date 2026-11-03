@@ -1,10 +1,18 @@
+import { hashPassword } from '../auth/passwords.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sql } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { closeDb, db } from './client.js';
-import { auditLog, complaints, customers, orders, refunds } from './schema.js';
+import {
+  auditLog,
+  complaints,
+  customers,
+  orders,
+  refunds,
+  users,
+} from './schema.js';
 
 // Stable UUID namespaces keep fixtures readable and independent of insertion order.
 const customerId = (number: number) =>
@@ -195,12 +203,24 @@ export async function seedDatabase(): Promise<void> {
     throw new Error('Refusing to seed the database in production');
   }
 
+  if (config.ADMIN_EMAIL === 'demo@dispatch.local')
+    throw new Error('The admin email must differ from the demo viewer email.');
+  const adminHash = await hashPassword(config.ADMIN_PASSWORD);
+  const viewerHash = await hashPassword('dispatch-demo');
   await db.transaction(async (tx) => {
     // Explicit table list avoids clearing migration history or unrelated tables.
     // TRUNCATE and inserts roll back together if any seed operation fails.
     await tx.execute(
-      sql`TRUNCATE TABLE agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
+      sql`TRUNCATE TABLE sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
     );
+    await tx.insert(users).values([
+      { email: config.ADMIN_EMAIL, passwordHash: adminHash, role: 'admin' },
+      {
+        email: 'demo@dispatch.local',
+        passwordHash: viewerHash,
+        role: 'viewer',
+      },
+    ]);
     await tx.insert(customers).values(customerRows);
     await tx.insert(orders).values(orderRows);
     await tx.insert(complaints).values(complaintRows);
@@ -214,7 +234,7 @@ export async function seedDatabase(): Promise<void> {
         'Leaking kettle; full refund completed before the follow-up complaint.',
       status: 'succeeded',
       decidedBy: 'human',
-      approvedBy: 'seed-reviewer',
+      approvedBy: config.ADMIN_EMAIL,
       approvedAt: refundedAt,
       idempotencyKey: 'seed-dispatch-refund-0005',
       stripeRefundId: 're_seed_dispatch_0005',

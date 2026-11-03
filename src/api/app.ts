@@ -1,0 +1,194 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { bodyLimit } from 'hono/body-limit';
+import { secureHeaders } from 'hono/secure-headers';
+import { z } from 'zod';
+import { config } from '../config/env.js';
+import { logger } from '../lib/logger.js';
+import type { RefundGateway } from '../refunds/gateway.js';
+import { RefundError } from '../refunds/errors.js';
+import {
+  approveRefund,
+  executeRefund,
+  rejectRefund,
+} from '../refunds/service.js';
+import {
+  login,
+  loginLimiter,
+  logout,
+  requireAdmin,
+  requireUser,
+  type ApiEnv,
+} from './auth.js';
+import { ApiError, jsonBody, query, validate } from './errors.js';
+import {
+  activity,
+  complaintDetail,
+  complaintList,
+  dashboardSummary,
+  pendingApprovals,
+} from './data.js';
+import { readLatestTest, type LatestTest } from './latest-test.js';
+
+const empty = z.strictObject({});
+const idParams = z.strictObject({ id: z.uuid() });
+const loginBody = z.strictObject({
+  email: z.email().max(254).trim().toLowerCase(),
+  password: z.string().min(1).max(1024),
+});
+
+export function createApp(
+  options: {
+    gateway?: RefundGateway;
+    latestTest?: () => Promise<LatestTest>;
+  } = {},
+) {
+  const app = new Hono<ApiEnv>();
+  app.use('/api/*', secureHeaders());
+  app.use(
+    '/api/*',
+    cors({
+      origin: config.WEB_ORIGIN,
+      credentials: true,
+      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowHeaders: ['Content-Type'],
+    }),
+  );
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: 16 * 1024,
+      onError: (c) =>
+        c.json(
+          {
+            error: {
+              code: 'BODY_TOO_LARGE',
+              message: 'The request body is too large.',
+            },
+          },
+          413,
+        ),
+    }),
+  );
+  app.use('/api/*', async (c, next) => {
+    c.header('Cache-Control', 'no-store');
+    if (c.req.method === 'POST') {
+      if (c.req.header('Origin') !== config.WEB_ORIGIN)
+        throw new ApiError(
+          403,
+          'ORIGIN_NOT_ALLOWED',
+          'This request origin is not allowed.',
+        );
+      if (
+        c.req.header('Content-Type')?.split(';')[0]?.trim().toLowerCase() !==
+        'application/json'
+      )
+        throw new ApiError(415, 'JSON_REQUIRED', 'Send the request as JSON.');
+    }
+    await next();
+  });
+  app.onError((error, c) => {
+    // Driver/provider messages and request bodies can contain credentials.
+    const err = { name: error.name };
+    logger.error({ err }, 'API request failed');
+    if (error instanceof ApiError)
+      return c.json(
+        { error: { code: error.code, message: error.message } },
+        error.status,
+      );
+    if (error instanceof RefundError)
+      return c.json(
+        { error: { code: error.code, message: error.message } },
+        error.code === 'INVALID_STATUS' ? 409 : 400,
+      );
+    return c.json(
+      {
+        error: {
+          code: 'INTERNAL_ERROR',
+          message: 'The request could not be completed. Please try again.',
+        },
+      },
+      500,
+    );
+  });
+  app.notFound((c) =>
+    c.json(
+      { error: { code: 'NOT_FOUND', message: 'This endpoint was not found.' } },
+      404,
+    ),
+  );
+
+  app.get('/api/health', (c) => {
+    query(c, empty);
+    return c.json({ ok: true });
+  });
+  app.post('/api/auth/login', loginLimiter(), async (c) => {
+    query(c, empty);
+    const input = await jsonBody(c, loginBody);
+    return c.json(await login(c, input.email, input.password));
+  });
+  app.use('/api/*', requireUser);
+  app.post('/api/auth/logout', async (c) => {
+    query(c, empty);
+    await jsonBody(c, empty);
+    await logout(c);
+    return c.json({ ok: true });
+  });
+  app.get('/api/me', (c) => {
+    query(c, empty);
+    const user = c.get('user');
+    return c.json({ email: user.email, role: user.role });
+  });
+  app.get('/api/dashboard/summary', async (c) => {
+    query(c, empty);
+    return c.json({
+      ...(await dashboardSummary()),
+      latestTest: await (options.latestTest ?? readLatestTest)(),
+    });
+  });
+  app.get('/api/approvals', async (c) => {
+    query(c, empty);
+    return c.json(await pendingApprovals());
+  });
+  app.post('/api/refunds/:id/approve', requireAdmin, async (c) => {
+    query(c, empty);
+    const { id } = validate(idParams, c.req.param());
+    await jsonBody(c, empty);
+    await approveRefund(id, c.get('user').email);
+    const gateway =
+      options.gateway ??
+      (await import('../refunds/stripe-gateway.js')).stripeGateway;
+    const refund = await executeRefund(id, gateway);
+    if (!refund)
+      throw new ApiError(404, 'NOT_FOUND', 'The refund was not found.');
+    return c.json({ status: refund.status });
+  });
+  app.post('/api/refunds/:id/reject', requireAdmin, async (c) => {
+    query(c, empty);
+    const { id } = validate(idParams, c.req.param());
+    await jsonBody(c, empty);
+    const refund = await rejectRefund(id, c.get('user').email);
+    return c.json({ status: refund.status });
+  });
+  app.get('/api/activity', async (c) => {
+    const { limit } = query(
+      c,
+      z.strictObject({
+        limit: z.coerce.number().int().min(1).max(100).default(20),
+      }),
+    );
+    return c.json(await activity(limit));
+  });
+  app.get('/api/complaints', async (c) => {
+    query(c, empty);
+    return c.json(await complaintList());
+  });
+  app.get('/api/complaints/:id', async (c) => {
+    query(c, empty);
+    const { id } = validate(idParams, c.req.param());
+    return c.json(await complaintDetail(id));
+  });
+  return app;
+}
+
+export const app = createApp();

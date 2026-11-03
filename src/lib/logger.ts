@@ -5,6 +5,12 @@ export const logger = pino({
   level: config.LOG_LEVEL,
   redact: [
     'password',
+    'ADMIN_PASSWORD',
+    'passwordHash',
+    'tokenHash',
+    'cookie',
+    'req.headers.cookie',
+    'req.headers.authorization',
     'authorization',
     'DATABASE_URL',
     'TEST_DATABASE_URL',

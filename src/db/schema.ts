@@ -33,9 +33,47 @@ export const complaintStatus = pgEnum('complaint_status', [
   'needs_human',
 ]);
 export const actor = pgEnum('actor', ['agent', 'human', 'system']);
+export const userRole = pgEnum('user_role', ['admin', 'viewer']);
 
 const createdAt = () =>
   timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
+
+export const users = pgTable(
+  'users',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    email: text('email').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    role: userRole('role').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'users_pkey', columns: [table.id] }),
+    unique('users_email_unique').on(table.email),
+  ],
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    id: uuid('id').defaultRandom().notNull(),
+    tokenHash: text('token_hash').notNull(),
+    userId: uuid('user_id').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'sessions_pkey', columns: [table.id] }),
+    unique('sessions_token_hash_unique').on(table.tokenHash),
+    foreignKey({
+      name: 'sessions_user_id_fkey',
+      columns: [table.userId],
+      foreignColumns: [users.id],
+    }).onDelete('cascade'),
+    index('sessions_user_id_idx').on(table.userId),
+    index('sessions_expires_at_idx').on(table.expiresAt),
+  ],
+);
 
 export const customers = pgTable(
   'customers',

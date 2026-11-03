@@ -29,6 +29,13 @@
       "when": 1793208420349,
       "tag": "0003_silly_runaways",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793698517886,
+      "tag": "0004_bright_gladiator",
+      "breakpoints": true
     }
   ]
 }

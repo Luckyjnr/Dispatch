@@ -10,6 +10,9 @@
   },
   "scripts": {
     "dev": "tsx watch src/scripts/check-db.ts",
+    "api:dev": "tsx watch src/api/server.ts",
+    "api:start": "node dist/src/api/server.js",
+    "demo:prepare": "tsx src/scripts/demo-prepare.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -37,7 +40,9 @@
     "eval:testset": "tsx src/scripts/eval-testset.ts"
   },
   "dependencies": {
+    "@hono/node-server": "^2.1.5",
     "drizzle-orm": "^0.45.4",
+    "hono": "^4.13.16",
     "openai": "^7.43.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
