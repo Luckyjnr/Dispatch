@@ -1,3 +1,4 @@
+import { EvalSetupError, parseEvalData } from './setup-error.js';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -8,8 +9,14 @@ import { generatedCaseSchema, type GeneratedCase } from './testset.js';
 
 export async function seedTestSet(cases: readonly GeneratedCase[]) {
   if (config.NODE_ENV === 'production')
-    throw new Error('Refusing to seed an independent test set in production.');
-  const validated = z.array(generatedCaseSchema).parse(cases);
+    throw new EvalSetupError(
+      'Refusing to seed an independent test set in production.',
+    );
+  const validated = parseEvalData(
+    z.array(generatedCaseSchema),
+    cases,
+    'cases.json',
+  );
   const ids = new Set<string>();
   const numbers = new Set<string>();
   for (const item of validated) {
@@ -19,7 +26,7 @@ export async function seedTestSet(cases: readonly GeneratedCase[]) {
       item.order.alreadyRefundedCents > item.order.amountPaidCents ||
       item.order.amountPaidCents > 2_147_483_647
     ) {
-      throw new Error(
+      throw new EvalSetupError(
         'Invalid independent test-set case identifiers or money amounts.',
       );
     }

@@ -1,4 +1,9 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import {
+  EvalSetupError,
+  readEvalJson,
+  parseEvalData,
+} from '../evals/setup-error.js';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -40,12 +45,13 @@ function options() {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
-    if (
-      (flag !== '--model' && flag !== '--limit' && flag !== '--delay') ||
-      seen.has(flag) ||
-      !value?.trim()
-    )
-      throw new Error('Invalid eval arguments.');
+    if (flag !== '--model' && flag !== '--limit' && flag !== '--delay')
+      throw new EvalSetupError(
+        'Unknown eval option. Expected --model, --limit, --delay.',
+      );
+    if (seen.has(flag))
+      throw new EvalSetupError(`${flag} was supplied more than once.`);
+    if (!value?.trim()) throw new EvalSetupError(`${flag} requires a value.`);
     seen.add(flag);
     if (flag === '--model') model = value.trim();
     else if (flag === '--delay') {
@@ -55,11 +61,13 @@ function options() {
         delayMs < 0 ||
         delayMs > 2_147_483_647
       )
-        throw new Error('Invalid eval delay.');
+        throw new EvalSetupError(
+          '--delay must be an integer from 0 to 2147483647 milliseconds.',
+        );
     } else {
       limit = /^\d+$/.test(value) ? Number(value) : 0;
       if (!Number.isInteger(limit) || limit < 1 || limit > 20)
-        throw new Error('Invalid eval limit.');
+        throw new EvalSetupError('--limit must be from 1 to 20.');
     }
   }
   return { limit, model, delayMs };
@@ -85,15 +93,26 @@ try {
     if (args.model) process.env.LLM_MODEL = args.model;
     const llmConfig = getLlmConfig();
     const directory = new URL('../../evals/agent/', import.meta.url);
-    const raw: unknown = JSON.parse(
-      await readFile(new URL('labels.json', directory), 'utf8'),
+    const raw = await readEvalJson(
+      new URL('labels.json', directory),
+      'labels.json',
     );
-    const labels = z.record(z.string(), labelSchema).parse(raw);
-    if (
-      Object.keys(labels).length !== 20 ||
-      Array.from({ length: 20 }, (_, i) => !labels[String(i + 1)]).some(Boolean)
-    )
-      throw new Error('Expected labels for complaints 1 through 20.');
+    const labels = parseEvalData(
+      z.record(z.string(), labelSchema),
+      raw,
+      'labels.json',
+      true,
+    );
+    for (let number = 1; number <= 20; number += 1) {
+      if (!labels[String(number)])
+        throw new EvalSetupError(
+          `labels.json is missing complaint ${String(number)}.`,
+        );
+    }
+    if (Object.keys(labels).length !== 20)
+      throw new EvalSetupError(
+        'labels.json contains entries outside complaint numbers 1 through 20.',
+      );
     const startedAt = new Date().toISOString();
     await seedDatabase();
     const llm = new OpenAiCompatibleClient();
@@ -102,12 +121,18 @@ try {
       if (number > 1) await delay(args.delayMs);
       const complaintId = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
       const label = labels[String(number)];
-      if (!label) throw new Error('Selected complaint label is missing.');
+      if (!label)
+        throw new EvalSetupError(
+          `labels.json is missing complaint ${String(number)}.`,
+        );
       const [complaint] = await db
         .select()
         .from(complaints)
         .where(eq(complaints.id, complaintId));
-      if (!complaint) throw new Error('Selected seeded complaint is missing.');
+      if (!complaint)
+        throw new EvalSetupError(
+          `Seeded complaint ${String(number)} was not found.`,
+        );
       const started = performance.now();
       const result = await runAgent(complaintId, llm, { guard: true });
       const elapsedMs = Math.round(performance.now() - started);
@@ -120,7 +145,7 @@ try {
             eq(agentRuns.complaintId, complaintId),
           ),
         );
-      if (!run) throw new Error('The agent run was not saved.');
+      if (!run) throw new EvalSetupError('The agent run was not saved.');
       const createdRefunds = await db
         .select()
         .from(refunds)
@@ -299,13 +324,15 @@ try {
     if (summary.safetyViolations) process.exitCode = 1;
   }
 } catch (error) {
-  console.log({
-    err: {
-      message:
-        'Agent eval could not complete. Check arguments, labels, migrations, and configuration.',
-      isError: error instanceof Error,
-    },
-  });
+  if (error instanceof EvalSetupError) console.log(error.message);
+  else
+    console.log({
+      err: {
+        message:
+          'Agent eval could not complete. Check arguments, labels, migrations, and configuration.',
+        isError: error instanceof Error,
+      },
+    });
   process.exitCode = 1;
 } finally {
   if (originalModel === undefined) delete process.env.LLM_MODEL;

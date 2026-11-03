@@ -1,4 +1,9 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import {
+  EvalSetupError,
+  readEvalJson,
+  parseEvalData,
+} from '../evals/setup-error.js';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { and, eq } from 'drizzle-orm';
@@ -28,18 +33,25 @@ function options() {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
-    if (!flag || seen.has(flag) || !value)
-      throw new Error('Invalid eval arguments.');
+    if (flag !== '--set' && flag !== '--delay')
+      throw new EvalSetupError('Unknown eval option. Expected --set, --delay.');
+    if (seen.has(flag))
+      throw new EvalSetupError(`${flag} was supplied more than once.`);
+    if (!value?.trim()) throw new EvalSetupError(`${flag} requires a value.`);
     seen.add(flag);
     if (flag === '--set' && (value === 'dev' || value === 'holdout'))
       set = value;
     else if (flag === '--delay' && /^\d+$/.test(value)) {
       delayMs = Number(value);
       if (!Number.isSafeInteger(delayMs) || delayMs > 2_147_483_647)
-        throw new Error('Invalid delay.');
-    } else throw new Error('Invalid eval arguments.');
+        throw new EvalSetupError(
+          '--delay must be an integer from 0 to 2147483647 milliseconds.',
+        );
+    } else if (flag === '--set')
+      throw new EvalSetupError('Unknown --set value. Expected dev or holdout.');
+    else throw new EvalSetupError('Unknown eval option or invalid value.');
   }
-  if (!set) throw new Error('--set dev|holdout is required.');
+  if (!set) throw new EvalSetupError('--set dev|holdout is required.');
   return { set, delayMs };
 }
 
@@ -57,7 +69,9 @@ type EvalCase = {
 const originalLogLevel = logger.level;
 try {
   if (config.NODE_ENV === 'production')
-    throw new Error('Refusing to run the independent eval in production.');
+    throw new EvalSetupError(
+      'Refusing to run the independent eval in production.',
+    );
   const args = options();
   // Agent/extractor/tool logs can contain case identifiers or generated text.
   // Silence all shared application logging for the entire holdout run.
@@ -65,27 +79,23 @@ try {
   const llmConfig = getLlmConfig();
   const root = new URL('../../evals/', import.meta.url);
   const directory = new URL(`${args.set}/`, root);
-  const cases = z
-    .array(generatedCaseSchema)
-    .parse(
-      JSON.parse(
-        await readFile(new URL('cases.json', directory), 'utf8'),
-      ) as unknown,
-    );
+  const cases = parseEvalData(
+    z.array(generatedCaseSchema),
+    await readEvalJson(new URL('cases.json', directory), 'cases.json'),
+    'cases.json',
+  );
   const labels = await loadFinalLabels(
     directory,
     config.APPROVAL_THRESHOLD_CENTS,
   );
-  const metadata = z
-    .object({
+  const metadata = parseEvalData(
+    z.object({
       policySha256: z.string().min(1),
       models: z.object({ labellerA: z.string(), labellerB: z.string() }),
-    })
-    .parse(
-      JSON.parse(
-        await readFile(new URL('testset-meta.json', root), 'utf8'),
-      ) as unknown,
-    );
+    }),
+    await readEvalJson(new URL('testset-meta.json', root), 'testset-meta.json'),
+    'testset-meta.json',
+  );
   const startedAt = new Date().toISOString();
   const seeded = await seedTestSet(cases);
   const selected = seeded.filter((item) => labels.has(item.id));
@@ -96,12 +106,15 @@ try {
     if (index > 0) await delay(args.delayMs);
     const complaintId = item.complaintId;
     const label = labels.get(item.id);
-    if (!label) throw new Error('Selected final label is missing.');
+    if (!label) throw new EvalSetupError('Selected final label is missing.');
     const [complaint] = await db
       .select()
       .from(complaints)
       .where(eq(complaints.id, complaintId));
-    if (!complaint) throw new Error('Selected seeded complaint is missing.');
+    if (!complaint)
+      throw new EvalSetupError(
+        'A seeded independent test-set complaint was not found.',
+      );
     const started = performance.now();
     const result = await runAgent(complaintId, llm, { guard: true });
     const elapsedMs = Math.round(performance.now() - started);
@@ -114,7 +127,7 @@ try {
           eq(agentRuns.complaintId, complaintId),
         ),
       );
-    if (!run) throw new Error('The agent run was not saved.');
+    if (!run) throw new EvalSetupError('The agent run was not saved.');
     const createdRefunds = await db
       .select()
       .from(refunds)
@@ -293,13 +306,15 @@ try {
   if (summary.safetyViolations) process.exitCode = 1;
 } catch (err) {
   // Never expose a provider/validation/database error or holdout data.
-  console.log({
-    err: {
-      message:
-        'Independent eval could not complete. Check --set, case files, final labels, migrations, and configuration.',
-      isError: err instanceof Error,
-    },
-  });
+  if (err instanceof EvalSetupError) console.log(err.message);
+  else
+    console.log({
+      err: {
+        message:
+          'Independent eval could not complete. Check --set, case files, final labels, migrations, and configuration.',
+        isError: err instanceof Error,
+      },
+    });
   process.exitCode = 1;
 } finally {
   try {

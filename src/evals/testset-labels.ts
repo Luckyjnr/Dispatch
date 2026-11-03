@@ -1,3 +1,4 @@
+import { EvalSetupError, readEvalJson, parseEvalData } from './setup-error.js';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
 import type { AgentLabel } from './score-agent.js';
@@ -31,17 +32,15 @@ export function toAgentLabel(
 }
 
 export async function loadFinalLabels(directory: URL, threshold: number) {
-  const agreed = z
-    .array(
+  const agreed = parseEvalData(
+    z.array(
       finalLabelSchema.extend({ id: z.string(), why: z.string().optional() }),
-    )
-    .parse(
-      JSON.parse(
-        await readFile(new URL('agreed.json', directory), 'utf8'),
-      ) as unknown,
-    );
+    ),
+    await readEvalJson(new URL('agreed.json', directory), 'agreed.json'),
+    'agreed.json',
+  );
   if (new Set(agreed.map((label) => label.id)).size !== agreed.length)
-    throw new Error('Duplicate agreed label ids.');
+    throw new EvalSetupError('agreed.json contains duplicate label ids.');
   const labels = new Map(
     agreed.map((label) => [
       label.id,
@@ -61,9 +60,18 @@ export async function loadFinalLabels(directory: URL, threshold: number) {
       return labels;
     throw err;
   }
-  const overrides = z
-    .record(z.string(), finalLabelSchema.extend({ reason: z.string() }))
-    .parse(JSON.parse(resolved) as unknown);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(resolved) as unknown;
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    throw new EvalSetupError('resolved.json is not valid JSON.');
+  }
+  const overrides = parseEvalData(
+    z.record(z.string(), finalLabelSchema.extend({ reason: z.string() })),
+    raw,
+    'resolved.json',
+  );
   for (const [id, label] of Object.entries(overrides))
     labels.set(id, toAgentLabel(label, threshold, label.reason));
   return labels;

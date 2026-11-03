@@ -1,4 +1,11 @@
-import { readFile, mkdir, writeFile } from 'node:fs/promises';
+import { config as appConfig } from '../config/env.js';
+import { seedDatabase } from '../db/seed.js';
+import {
+  EvalSetupError,
+  readEvalJson,
+  parseEvalData,
+} from '../evals/setup-error.js';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -48,13 +55,15 @@ function parseOptions(): { limit: number; repeat: number } {
   for (let i = 0; i < args.length; i += 2) {
     const flag = args[i];
     const value = args[i + 1];
-    if (
-      (flag !== '--limit' && flag !== '--repeat') ||
-      seen.has(flag) ||
-      !/^\d+$/.test(value ?? '')
-    ) {
-      throw new Error('Usage: pnpm eval:extract [--limit 1-20] [--repeat N].');
-    }
+    if (flag !== '--limit' && flag !== '--repeat')
+      throw new EvalSetupError(
+        'Unknown eval option. Expected --limit, --repeat.',
+      );
+    if (seen.has(flag))
+      throw new EvalSetupError(`${flag} was supplied more than once.`);
+    if (!value?.trim()) throw new EvalSetupError(`${flag} requires a value.`);
+    if (!/^\d+$/.test(value))
+      throw new EvalSetupError(`${flag} must be a positive integer.`);
     seen.add(flag);
     const number = Number(value);
     if (
@@ -62,7 +71,7 @@ function parseOptions(): { limit: number; repeat: number } {
       number < 1 ||
       (flag === '--limit' && number > 20)
     ) {
-      throw new Error(
+      throw new EvalSetupError(
         'Limit must be from 1 to 20, and repeat must be a positive safe integer.',
       );
     }
@@ -80,22 +89,33 @@ function reportAccuracy(value: ReturnType<typeof accuracy>): string {
 }
 
 try {
+  if (appConfig.NODE_ENV === 'production')
+    throw new EvalSetupError(
+      'Refusing to run the extraction eval in production.',
+    );
   const { limit, repeat } = parseOptions();
   const directory = new URL('../../evals/extract/', import.meta.url);
-  const raw: unknown = JSON.parse(
-    await readFile(new URL('labels.json', directory), 'utf8'),
+  const raw = await readEvalJson(
+    new URL('labels.json', directory),
+    'labels.json',
   );
-  const labels = z.record(z.string(), labelSchema).parse(raw);
-  if (
-    Object.keys(labels).length !== 20 ||
-    Array.from({ length: 20 }, (_, i) => String(i + 1)).some(
-      (number) => !labels[number],
-    )
-  ) {
-    throw new Error(
-      'Labels must contain exactly complaint numbers 1 through 20.',
-    );
+  const labels = parseEvalData(
+    z.record(z.string(), labelSchema),
+    raw,
+    'labels.json',
+    true,
+  );
+  for (let number = 1; number <= 20; number += 1) {
+    if (!labels[String(number)])
+      throw new EvalSetupError(
+        `labels.json is missing complaint ${String(number)}.`,
+      );
   }
+  if (Object.keys(labels).length !== 20)
+    throw new EvalSetupError(
+      'labels.json contains entries outside complaint numbers 1 through 20.',
+    );
+  await seedDatabase();
   const ids = Array.from(
     { length: limit },
     (_, index) =>
@@ -106,10 +126,11 @@ try {
     .from(complaints)
     .where(inArray(complaints.id, ids));
   const byId = new Map(rows.map((row) => [row.id, row]));
-  if (ids.some((id) => !byId.has(id))) {
-    throw new Error(
-      'A selected seeded complaint is missing. Seed the database before running the eval.',
-    );
+  for (const [index, id] of ids.entries()) {
+    if (!byId.has(id))
+      throw new EvalSetupError(
+        `Seeded complaint ${String(index + 1)} was not found.`,
+      );
   }
   const config = getLlmConfig();
   const startedAt = new Date().toISOString();
@@ -160,8 +181,14 @@ try {
     activeNumber = number;
     const complaint = byId.get(id);
     const expected = labels[String(number)];
-    if (!complaint || !expected)
-      throw new Error('A selected complaint or label is missing.');
+    if (!complaint)
+      throw new EvalSetupError(
+        `Seeded complaint ${String(number)} was not found.`,
+      );
+    if (!expected)
+      throw new EvalSetupError(
+        `labels.json is missing complaint ${String(number)}.`,
+      );
     for (let iteration = 1; iteration <= repeat; iteration += 1) {
       activeRepeat = iteration;
       const result = await extractComplaint(complaint.body, trackedClient);
@@ -327,13 +354,15 @@ try {
   if (summary.failures) process.exitCode = 1;
 } catch (err) {
   // Do not print raw driver/provider errors or invalid label contents.
-  console.log({
-    err: {
-      message:
-        'Extraction eval could not complete. Check arguments, labels, seeded complaints, and LLM configuration.',
-      isError: err instanceof Error,
-    },
-  });
+  if (err instanceof EvalSetupError) console.log(err.message);
+  else
+    console.log({
+      err: {
+        message:
+          'Extraction eval could not complete. Check arguments, labels, seeded complaints, and LLM configuration.',
+        isError: err instanceof Error,
+      },
+    });
   process.exitCode = 1;
 } finally {
   try {

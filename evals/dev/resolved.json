@@ -8,5 +8,10 @@
     "outcome": "refund_requested",
     "refundAmountCents": 50001,
     "reason": "Asked for exactly what was left ($500.01); rule 3.2; over $500 so approval (5.1). Labeller A misread $500.01 as $500.00."
+  },
+  "H12": {
+    "outcome": "escalated",
+    "refundAmountCents": null,
+    "reason": "No order number in the complaint text; rules 1.2 and 1.3. Labeller B used the order block, which the customer cannot see."
   }
 }
