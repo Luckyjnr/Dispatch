@@ -4,6 +4,7 @@ import { money } from './money.js';
 export const savedStep = z.object({
   n: z.number().int(),
   by: z.enum(['agent', 'code']),
+  kind: z.string().optional(),
   tool: z.string(),
   args: z.unknown(),
   result: z.unknown(),
@@ -26,7 +27,9 @@ export function describeStep(
   if (
     step.by === 'code' &&
     step.tool === 'escalate_to_human' &&
-    args.reason === 'Suspicious message (possible prompt injection)' &&
+    (step.kind === 'guardrail' ||
+      (step.kind === undefined &&
+        args.reason === 'Suspicious message (possible prompt injection)')) &&
     result.ok === true
   )
     text =

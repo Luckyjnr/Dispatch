@@ -365,7 +365,10 @@ test('suspicious guard and extraction failure bypass tool chat', async () => {
   const result = await runAgent(complaintId, llm);
   expect(result.outcome).toBe('escalated');
   expect(llm.chatCalls).toHaveLength(0);
-  expect(result.steps[0]?.by).toBe('code');
+  expect(result.steps[0]).toMatchObject({ by: 'code', kind: 'guardrail' });
+  expect((await saved(complaintId)).run?.steps).toMatchObject([
+    { kind: 'guardrail' },
+  ]);
   expect((await saved(complaintId)).run?.usedFallbackReply).toBe(true);
 });
 

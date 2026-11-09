@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { describeStep } from '../src/api/trace.js';
+import { describeStep, savedStep } from '../src/api/trace.js';
 const context = { approvalThresholdCents: 50000 };
 function trace(
   tool: string,
@@ -110,5 +110,40 @@ test('escalation, code guard, unknown tool and unknown failure', () => {
   expect(trace('new_tool', { ok: true }).text).toBe('Used new_tool.');
   expect(trace('new_tool', { ok: false, error: 'new' }).text).toBe(
     'Used new_tool.',
+  );
+});
+
+test.each([
+  { kind: 'guardrail', reason: 'A differently worded guardrail reason' },
+  { reason: 'Suspicious message (possible prompt injection)' },
+])(
+  'guardrail trace recognises explicit kind and legacy reason: %j',
+  (marker) => {
+    const step = savedStep.parse({
+      n: 1,
+      by: 'code',
+      tool: 'escalate_to_human',
+      ...('kind' in marker ? { kind: marker.kind } : {}),
+      args: { reason: marker.reason },
+      result: { ok: true, data: { escalated: true } },
+    });
+    expect(describeStep(step, context)).toEqual({
+      by: 'code',
+      text: 'Flagged as suspicious and passed to a person before the agent saw it.',
+    });
+  },
+);
+
+test('the legacy reason fallback applies only when kind is absent', () => {
+  const step = savedStep.parse({
+    n: 1,
+    by: 'code',
+    kind: 'other',
+    tool: 'escalate_to_human',
+    args: { reason: 'Suspicious message (possible prompt injection)' },
+    result: { ok: true },
+  });
+  expect(describeStep(step, context).text).toBe(
+    'Passed to a person: Suspicious message (possible prompt injection)',
   );
 });

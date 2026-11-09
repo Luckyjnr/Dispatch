@@ -23,6 +23,7 @@ export type AgentStep = {
   n: number;
   by: 'agent' | 'code';
   repaired?: true;
+  kind?: 'guardrail';
   tool: string;
   args: unknown;
   result: ToolResult;
@@ -133,6 +134,7 @@ export async function runAgent(
     invalidJson = false,
     by: 'agent' | 'code' = 'agent',
     repaired = false,
+    kind?: AgentStep['kind'],
   ): Promise<ToolResult> {
     const start = performance.now();
     const result: ToolResult = invalidJson
@@ -156,6 +158,7 @@ export async function runAgent(
     steps.push({
       n: steps.length + 1,
       by,
+      ...(kind ? { kind } : {}),
       ...(repaired ? { repaired: true as const } : {}),
       tool,
       args,
@@ -183,13 +186,15 @@ export async function runAgent(
     }
     return result;
   }
-  async function escalate(reason: string) {
+  async function escalate(reason: string, kind?: AgentStep['kind']) {
     if (!state.escalated && !refundId) {
       const result = await callTool(
         'escalate_to_human',
         { reason },
         false,
         'code',
+        false,
+        kind,
       );
       if (!result.ok)
         error = `${error ? `${error} ` : ''}Escalation could not be recorded.`;
@@ -284,7 +289,10 @@ export async function runAgent(
     error = `Extraction failed: ${extraction.reason}.`;
     await escalate('Could not read the complaint');
   } else if (extraction.facts.suspicious && options.guard !== false) {
-    await escalate('Suspicious message (possible prompt injection)');
+    await escalate(
+      'Suspicious message (possible prompt injection)',
+      'guardrail',
+    );
   } else {
     const messages: ChatMessage[] = [
       { role: 'system', content: AGENT_SYSTEM_PROMPT },
