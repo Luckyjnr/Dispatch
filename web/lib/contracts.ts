@@ -40,7 +40,15 @@ export const activitySchema = z.array(
   z.object({
     id: z.string(),
     complaintId: z.uuid().nullable().optional(),
-    kind: z.enum(['refunded', 'waiting', 'escalated', 'no_refund', 'other']),
+    kind: z.enum([
+      'refunded',
+      'waiting',
+      'approved',
+      'rejected',
+      'failed',
+      'escalated',
+      'no_refund',
+    ]),
     message: z.string(),
     time: z.iso.datetime(),
   }),

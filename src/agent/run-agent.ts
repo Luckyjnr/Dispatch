@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { agentRuns, complaints, orders, refunds } from '../db/schema.js';
+import {
+  agentRuns,
+  auditLog,
+  complaints,
+  orders,
+  refunds,
+} from '../db/schema.js';
 import { logger } from '../lib/logger.js';
 import type {
   AssistantMessage,
@@ -417,6 +423,14 @@ export async function runAgent(
       .update(complaints)
       .set({ status: state.escalated ? 'needs_human' : 'resolved' })
       .where(eq(complaints.id, complaint.id));
+    if (outcome === 'no_refund')
+      await tx.insert(auditLog).values({
+        entityType: 'complaint',
+        entityId: complaint.id,
+        action: 'complaint.already_refunded',
+        actor: 'agent',
+        data: {},
+      });
     const [saved] = await tx
       .insert(agentRuns)
       .values({

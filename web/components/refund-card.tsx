@@ -1,3 +1,4 @@
+import { plainRefundReason } from '../../shared/problem-labels';
 import { money } from '../lib/format';
 import { statusInfo } from '../lib/status';
 import type { User } from '../lib/contracts';
@@ -27,7 +28,7 @@ export function RefundCard({
           <p className={`status-label status-${status.colour}`}>
             {status.label}
           </p>
-          <p className="plain-copy">{refund.reason}</p>
+          <p className="plain-copy">{plainRefundReason(refund.reason)}</p>
           {refund.approvedBy && (
             <p>
               Approved by {refund.approvedBy}

@@ -9,7 +9,6 @@ import {
   sql,
   sum,
 } from 'drizzle-orm';
-import { z } from 'zod';
 import { db } from '../db/client.js';
 import {
   agentRuns,
@@ -19,7 +18,8 @@ import {
   orders,
   refunds,
 } from '../db/schema.js';
-import { money } from './money.js';
+import { activityActions, describeActivity } from './activity.js';
+import { plainRefundReason } from '../../shared/problem-labels.js';
 import { ApiError } from './errors.js';
 
 function integer(value: string | number | null | undefined) {
@@ -97,19 +97,17 @@ export async function pendingApprovals() {
     .orderBy(refunds.createdAt, refunds.id);
   return rows.map((row) => ({
     ...row,
-    reason: row.reason.replace(/\s+/g, ' ').trim(),
+    reason: plainRefundReason(row.reason),
   }));
 }
 
-const eventData = z.object({
-  status: z.string().optional(),
-  amount: z.number().int().optional(),
-});
 export async function activity(limit: number) {
   const rows = await db
     .select({
       id: auditLog.id,
       action: auditLog.action,
+      actor: auditLog.actor,
+      approvedBy: refunds.approvedBy,
       data: auditLog.data,
       time: auditLog.createdAt,
       name: customers.name,
@@ -138,43 +136,27 @@ export async function activity(limit: number) {
       customers,
       sql`${customers.id} = coalesce(${orders.customerId}, ${complaints.customerId})`,
     )
+    .where(
+      and(
+        inArray(auditLog.action, [...activityActions]),
+        sql`(${auditLog.action} <> 'refund.requested' or ${auditLog.data}->>'status' = 'pending_approval')`,
+        sql`(${auditLog.action} <> 'agent.finished' or ${auditLog.data}->>'status' = 'no_refund')`,
+        sql`(${auditLog.action} <> 'refund.approved' or ${auditLog.actor} = 'human')`,
+      ),
+    )
     .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
     .limit(limit);
-  return rows.map((row) => {
-    const parsed = eventData.safeParse(row.data);
-    const data = parsed.success ? parsed.data : {};
-    const name = row.name ?? 'a customer';
-    const amount = money(row.amount ?? data.amount ?? 0);
-    let kind: 'refunded' | 'waiting' | 'escalated' | 'no_refund' | 'other' =
-      'other';
-    let message = 'Recorded an account activity.';
-    if (row.action === 'refund.succeeded') {
-      kind = 'refunded';
-      message = `Refunded ${name} ${amount}.`;
-    } else if (
-      row.action === 'refund.requested' &&
-      data.status === 'pending_approval'
-    ) {
-      kind = 'waiting';
-      message = `${name}'s ${amount} refund is waiting for approval.`;
-    } else if (row.action === 'complaint.escalated') {
-      kind = 'escalated';
-      message = `Passed ${name}'s complaint to a person.`;
-    } else if (row.action === 'refund.approved')
-      message = `Approved ${name}'s ${amount} refund.`;
-    else if (row.action === 'refund.rejected') {
-      kind = 'no_refund';
-      message = `Rejected ${name}'s refund request.`;
-    } else if (row.action === 'agent.finished' && data.status === 'no_refund') {
-      kind = 'no_refund';
-      message = `Closed ${name}'s complaint without a new refund.`;
-    }
-    return {
-      id: row.id.toString(),
-      complaintId: row.complaintId,
-      kind,
-      message,
-      time: row.time,
-    };
+  return rows.flatMap((row) => {
+    const event = describeActivity(row);
+    return event
+      ? [
+          {
+            id: row.id.toString(),
+            complaintId: row.complaintId,
+            ...event,
+            time: row.time,
+          },
+        ]
+      : [];
   });
 }

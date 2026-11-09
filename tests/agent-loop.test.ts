@@ -209,6 +209,14 @@ test('lookup of an existing refund then text yields no_refund', async () => {
     ),
   );
   expect(result.outcome).toBe('no_refund');
+  expect(
+    (
+      await testDb
+        .select()
+        .from(auditLog)
+        .where(eq(auditLog.entityId, complaintId))
+    ).map((row) => row.action),
+  ).toContain('complaint.already_refunded');
   expect(result.refundId).toBeUndefined();
   expect((await saved(complaintId)).escalations).toHaveLength(0);
 });

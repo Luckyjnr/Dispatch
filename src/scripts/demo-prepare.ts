@@ -3,15 +3,24 @@ import { config } from '../config/env.js';
 import { prepareDemoPayments } from '../db/prepare-demo-payments.js';
 import { seedDatabase } from '../db/seed.js';
 import { closeDb, db } from '../db/client.js';
-import { complaints } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
+import { agentRuns, complaints } from '../db/schema.js';
 import { runAgent } from '../agent/run-agent.js';
 import { OpenAiCompatibleClient } from '../llm/client.js';
 import { getLlmConfig } from '../llm/config.js';
 import { payApprovedRefunds } from '../refunds/payout.js';
 import { stripeGateway } from '../refunds/stripe-gateway.js';
+import {
+  demoOptions,
+  DemoOptionsError,
+  isLlmRunError,
+} from './demo-options.js';
 import { logger } from '../lib/logger.js';
 
+let completed = 0;
+let llmErrors = 0;
 try {
+  const { delayMs } = demoOptions(process.argv.slice(2));
   if (config.NODE_ENV === 'production')
     throw new Error('Refusing to prepare demo data in production.');
   getLlmConfig();
@@ -23,19 +32,37 @@ try {
     .orderBy(complaints.id);
   const llm = new OpenAiCompatibleClient();
   for (const [index, row] of rows.entries()) {
-    if (index > 0) await delay(6000);
-    await runAgent(row.id, llm, { guard: true });
+    if (index > 0) await delay(delayMs);
+    const result = await runAgent(row.id, llm, { guard: true });
+    const [run] = await db
+      .select({ error: agentRuns.error })
+      .from(agentRuns)
+      .where(eq(agentRuns.id, result.runId));
+    if (!run) throw new Error('The saved demo agent run was not found.');
+    completed += 1;
+    if (isLlmRunError(run.error)) llmErrors += 1;
     const payout = await payApprovedRefunds(stripeGateway);
     logger.info(payout, 'Paid approved demo refunds');
     logger.info({ complaint: index + 1 }, 'Prepared demo complaint');
   }
 } catch (error) {
-  const err = { name: error instanceof Error ? error.name : 'UnknownError' };
-  logger.error(
-    { err },
-    'Demo preparation failed; check configuration and migrations',
-  );
+  if (error instanceof DemoOptionsError) {
+    logger.error({ err: { message: error.message } }, 'Invalid demo options');
+  } else {
+    const err = {
+      errorClass:
+        error instanceof Error ? error.constructor.name : 'UnknownError',
+    };
+    logger.error(
+      { err },
+      'Demo preparation failed; check configuration and migrations',
+    );
+  }
   process.exitCode = 1;
 } finally {
+  logger.info(
+    { agentRuns: completed, llmErrors },
+    `${String(llmErrors)} agent runs ended with an LLM error.`,
+  );
   await closeDb();
 }

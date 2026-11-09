@@ -616,3 +616,43 @@ test('dashboard separates approved reserves from succeeded payments', async () =
     approved: { cents: 4500, count: 1 },
   });
 });
+
+test('activity filters audit noise before applying the limit', async () => {
+  const now = new Date();
+  await testDb
+    .insert(auditLog)
+    .values([
+      {
+        entityType: 'complaint',
+        entityId: '30000000-0000-4000-8000-000000000001',
+        action: 'complaint.escalated',
+        actor: 'agent',
+        data: { reason: 'Delivery question' },
+        createdAt: new Date(now.getTime() - 5000),
+      },
+      ...[
+        'refund.processing',
+        'refund.outcome_unknown',
+        'session.created',
+        'unknown.action',
+      ].map((action, index) => ({
+        entityType: 'complaint',
+        entityId: '30000000-0000-4000-8000-000000000001',
+        action,
+        actor: 'system' as const,
+        createdAt: new Date(now.getTime() + index),
+      })),
+    ]);
+  const cookie = await signIn();
+  const result: unknown = await (
+    await app.request('/api/activity?limit=1', { headers: { Cookie: cookie } })
+  ).json();
+  expect(result).toMatchObject([
+    {
+      complaintId: '30000000-0000-4000-8000-000000000001',
+      kind: 'escalated',
+      message: "Passed Ada Okafor's complaint to a person: Delivery question.",
+      time: new Date(now.getTime() - 5000).toISOString(),
+    },
+  ]);
+});

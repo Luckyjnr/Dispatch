@@ -44,6 +44,9 @@ export function inboxStatusInfo(
 export function activityStatusInfo(kind: string) {
   const values: Record<string, string> = {
     refunded: 'succeeded',
+    approved: 'approved',
+    rejected: 'rejected',
+    failed: 'failed',
     waiting: 'pending_approval',
     escalated: 'escalated',
     no_refund: 'no_refund',

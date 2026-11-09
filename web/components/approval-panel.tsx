@@ -1,4 +1,5 @@
 'use client';
+import { plainRefundReason } from '../../shared/problem-labels';
 import { useState } from 'react';
 import Link from 'next/link';
 import type { Approval, User } from '../lib/contracts';
@@ -49,7 +50,7 @@ export function ApprovalPanel({
                 )}{' '}
                 <span>· {row.orderNumber}</span>
               </h3>
-              <p>{row.reason}</p>
+              <p>{plainRefundReason(row.reason)}</p>
               {row.complaintText && (
                 <details className="complaint-disclosure">
                   <summary>Read complaint</summary>

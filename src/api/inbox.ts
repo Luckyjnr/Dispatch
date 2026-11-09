@@ -9,6 +9,7 @@ import {
   refunds,
 } from '../db/schema.js';
 import { config } from '../config/env.js';
+import { plainRefundReason } from '../../shared/problem-labels.js';
 import { ApiError } from './errors.js';
 import { describeStep, savedStep } from './trace.js';
 
@@ -233,7 +234,7 @@ export async function complaintDetail(id: string) {
           status: refund.status,
           approvedBy: refund.approvedBy,
           approvedAt: refund.approvedAt,
-          reason: refund.reason,
+          reason: plainRefundReason(refund.reason),
         }
       : null,
     latestRun: run

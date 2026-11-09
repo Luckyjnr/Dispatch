@@ -1,12 +1,5 @@
+import { problemLabel } from '../../shared/problem-labels';
 import { money } from '../lib/format';
-const problems: Record<string, string> = {
-  damaged: 'Damaged item',
-  defective: 'Item does not work',
-  wrong_item: 'Wrong item',
-  missing_part: 'Missing part',
-  not_delivered: 'Item not delivered',
-  other: 'Another problem',
-};
 const languages: Record<string, string> = {
   english: 'English',
   pidgin: 'Nigerian Pidgin',
@@ -30,7 +23,7 @@ export function ComplaintFacts({ facts }: { facts: Record<string, unknown> }) {
       'Order',
       typeof facts.orderNumber === 'string' ? facts.orderNumber : 'Not stated',
     ],
-    ['Problem', problems[String(facts.issue)] ?? 'Not stated'],
+    ['Problem', problemLabel(facts.issue)],
     ['Asked for', asked],
     ['Language', languages[String(facts.language)] ?? 'Not stated'],
     [

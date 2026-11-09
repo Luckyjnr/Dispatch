@@ -32,3 +32,27 @@ test.each([
 ])('shared label for %s', (status, label) => {
   expect(statusInfo(status).label).toBe(label);
 });
+
+test('problem types and refund reasons use the same plain labels', async () => {
+  const { problemLabel, plainRefundReason } =
+    await import('../shared/problem-labels.js');
+  const labels = {
+    damaged: 'Damaged',
+    defective: 'Defective',
+    wrong_item: 'Wrong item',
+    missing_part: 'Missing part',
+    not_delivered: 'Not delivered',
+    other: 'Other',
+  };
+  for (const [value, label] of Object.entries(labels)) {
+    expect(problemLabel(value)).toBe(label);
+    expect(plainRefundReason(value)).toBe(label);
+  }
+  expect(plainRefundReason('wrong_item: received a shirt')).toBe(
+    'Wrong item: received a shirt',
+  );
+  expect(plainRefundReason('Damaged bowl; please review')).toBe(
+    'Damaged bowl; please review',
+  );
+  expect(problemLabel('unknown_value')).toBe('Other');
+});
