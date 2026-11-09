@@ -2423,3 +2423,35 @@ svg {
 .activity-dot.status-negative {
   background: #a12424;
 }
+
+.email-delivery {
+  font-size: 12px;
+  color: #5a5a5a;
+  margin-top: 14px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.email-list {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.email-list li {
+  border-bottom: 1px solid #ececec;
+  padding: 18px 0;
+}
+.email-list li:first-child {
+  padding-top: 0;
+}
+.email-list li:last-child {
+  border: 0;
+  padding-bottom: 0;
+}
+.email-list strong {
+  font-size: 13px;
+}
+.email-list p {
+  font-size: 12px;
+  line-height: 1.7;
+  margin-top: 8px;
+}

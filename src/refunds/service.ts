@@ -3,6 +3,7 @@ import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { db } from '../db/client.js';
 import { auditLog, orders, refunds } from '../db/schema.js';
+import { enqueueRefundEmail } from '../email/outbox.js';
 import { logger } from '../lib/logger.js';
 import { RefundDeclinedError, type RefundGateway } from './gateway.js';
 import { RefundError } from './errors.js';
@@ -188,6 +189,7 @@ async function transitionRefund(
       actor: change.actor,
       data: { status: change.to, amount: refund.amount, ...change.data },
     });
+    await enqueueRefundEmail(tx, updated);
     return updated;
   });
 }
@@ -328,15 +330,13 @@ export async function executeRefund(
       .where(and(eq(refunds.id, refundId), eq(refunds.status, 'approved')))
       .returning();
     if (!refund) return undefined;
-    await tx
-      .insert(auditLog)
-      .values({
-        entityType: 'refund',
-        entityId: refund.id,
-        action: 'refund.processing',
-        actor: 'system',
-        data: { status: 'processing' },
-      });
+    await tx.insert(auditLog).values({
+      entityType: 'refund',
+      entityId: refund.id,
+      action: 'refund.processing',
+      actor: 'system',
+      data: { status: 'processing' },
+    });
     return refund;
   });
   if (!claimed) return currentRefund(refundId);

@@ -41,12 +41,14 @@
     "eval:agent": "tsx src/scripts/eval-agent.ts",
     "testset:build": "tsx src/scripts/build-testset.ts",
     "eval:testset": "tsx src/scripts/eval-testset.ts",
-    "refunds:payout": "tsx src/scripts/refunds-payout.ts"
+    "refunds:payout": "tsx src/scripts/refunds-payout.ts",
+    "emails:send": "tsx src/scripts/emails-send.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",
+    "nodemailer": "^10.4.0",
     "openai": "^7.43.0",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
@@ -56,6 +58,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.19.2",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "drizzle-kit": "^0.31.11",
     "eslint": "^10.13.0",

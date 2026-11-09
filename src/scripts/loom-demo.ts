@@ -4,7 +4,7 @@ import { stdin, stdout } from 'node:process';
 import { and, count, eq, inArray, sql } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { closeDb, db } from '../db/client.js';
-import { auditLog, orders, refunds } from '../db/schema.js';
+import { auditLog, emails, orders, refunds } from '../db/schema.js';
 import { stripe } from '../lib/stripe.js';
 import { RefundError } from '../refunds/errors.js';
 import { executeRefund, requestRefund } from '../refunds/service.js';
@@ -71,6 +71,11 @@ async function setup() {
           inArray(auditLog.entityId, demoRefunds),
         ),
       );
+    const linkedRefunds = tx
+      .select({ id: refunds.id })
+      .from(refunds)
+      .where(inArray(refunds.orderId, [raceOrder.id, trickOrder.id]));
+    await tx.delete(emails).where(inArray(emails.refundId, linkedRefunds));
     await tx
       .delete(refunds)
       .where(inArray(refunds.orderId, [raceOrder.id, trickOrder.id]));

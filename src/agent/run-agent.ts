@@ -7,9 +7,11 @@ import {
   agentRuns,
   auditLog,
   complaints,
+  customers,
   orders,
   refunds,
 } from '../db/schema.js';
+import { enqueueEmail } from '../email/outbox.js';
 import { logger } from '../lib/logger.js';
 import type {
   AssistantMessage,
@@ -451,6 +453,21 @@ export async function runAgent(
       })
       .returning({ id: agentRuns.id });
     if (!saved) throw new Error('The agent run could not be saved.');
+    const [customer] = await tx
+      .select({ email: customers.email })
+      .from(customers)
+      .where(eq(customers.id, complaint.customerId));
+    if (!customer)
+      throw new Error('The complaint email recipient was not found.');
+    await enqueueEmail(tx, {
+      dedupeKey: `agent-reply:${saved.id}`,
+      kind: 'agent_reply',
+      complaintId: complaint.id,
+      refundId: refundId ?? null,
+      toEmail: customer.email,
+      subject: 'Your message to Dispatch',
+      body: reply,
+    });
     return saved;
   });
   return {

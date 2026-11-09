@@ -56,3 +56,33 @@ test('problem types and refund reasons use the same plain labels', async () => {
   );
   expect(problemLabel('unknown_value')).toBe('Other');
 });
+
+test('email delivery labels use recorded outcomes, not in-flight attempt counts', async () => {
+  const { emailDeliveryState } = await import('../web/lib/email.js');
+  const inFlight = {
+    status: 'pending',
+    attempts: 1,
+    sentAt: null,
+    lastErrorCode: null,
+  };
+  expect(emailDeliveryState(inFlight)).toBe('waiting');
+  expect(
+    emailDeliveryState({ ...inFlight, lastErrorCode: 'ECONNREFUSED' }),
+  ).toBe('retrying');
+  expect(
+    emailDeliveryState({
+      ...inFlight,
+      status: 'failed',
+      lastErrorCode: 'SEND_FAILED',
+    }),
+  ).toBe('failed');
+  expect(
+    emailDeliveryState({
+      ...inFlight,
+      status: 'sent',
+      sentAt: '2026-11-09T10:00:00Z',
+    }),
+  ).toBe('sent');
+  expect(emailDeliveryState({ ...inFlight, status: 'sent' })).toBe('waiting');
+  expect(emailDeliveryState()).toBe('not_queued');
+});

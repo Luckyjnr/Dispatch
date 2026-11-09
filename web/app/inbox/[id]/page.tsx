@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { EmailDelivery, EmailList } from '../../../components/email-delivery';
 import { TraceStep } from '../../../components/trace-steps';
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
@@ -92,10 +93,15 @@ export default async function ComplaintPage({
               )}
             </section>
             <section className="panel detail-card">
-              <h2>Reply sent to the customer</h2>
+              <h2>Reply to the customer</h2>
               <p className="plain-copy">
                 {latestRun?.reply ?? 'No reply has been recorded yet.'}
               </p>
+              {latestRun && (
+                <EmailDelivery
+                  email={data.emails.find((email) => email.isLatestReply)}
+                />
+              )}
             </section>
           </div>
           <aside className="complaint-secondary">
@@ -131,6 +137,7 @@ export default async function ComplaintPage({
               )}
             </section>
             <RefundCard refund={refund} role={user.role} />
+            <EmailList emails={data.emails} />
             <section className="panel detail-card">
               <h2>Agent run</h2>
               {latestRun ? (

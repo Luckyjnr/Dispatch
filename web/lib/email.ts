@@ -1,0 +1,12 @@
+export function emailDeliveryState(email?: {
+  status: string;
+  sentAt: string | null;
+  lastErrorCode: string | null;
+}) {
+  if (!email) return 'not_queued';
+  if (email.status === 'sent' && email.sentAt) return 'sent';
+  if (email.status === 'failed') return 'failed';
+  if (email.status === 'pending' && email.lastErrorCode !== null)
+    return 'retrying';
+  return 'waiting';
+}

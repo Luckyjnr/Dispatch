@@ -15,6 +15,7 @@ import {
   DemoOptionsError,
   isLlmRunError,
 } from './demo-options.js';
+import { sendPendingEmails } from '../email/sender.js';
 import { logger } from '../lib/logger.js';
 
 let completed = 0;
@@ -45,6 +46,8 @@ try {
     logger.info(payout, 'Paid approved demo refunds');
     logger.info({ complaint: index + 1 }, 'Prepared demo complaint');
   }
+  const delivery = await sendPendingEmails({ limit: 100 });
+  logger.info(delivery, 'Demo customer email delivery completed');
 } catch (error) {
   if (error instanceof DemoOptionsError) {
     logger.error({ err: { message: error.message } }, 'Invalid demo options');

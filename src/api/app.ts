@@ -4,6 +4,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { config } from '../config/env.js';
+import { sendPendingEmails, type EmailTransport } from '../email/sender.js';
 import { logger } from '../lib/logger.js';
 import type { RefundGateway } from '../refunds/gateway.js';
 import { RefundError } from '../refunds/errors.js';
@@ -35,10 +36,26 @@ const loginBody = z.strictObject({
 export function createApp(
   options: {
     gateway?: RefundGateway;
+    emailTransport?: EmailTransport;
     latestTest?: () => Promise<LatestTest>;
   } = {},
 ) {
   const app = new Hono<ApiEnv>();
+  async function flushEmails() {
+    try {
+      await sendPendingEmails({ transport: options.emailTransport });
+    } catch (error) {
+      logger.error(
+        {
+          err: {
+            errorClass:
+              error instanceof Error ? error.constructor.name : 'UnknownError',
+          },
+        },
+        'Pending customer emails could not be sent',
+      );
+    }
+  }
   app.use('/api/*', secureHeaders());
   app.use(
     '/api/*',
@@ -182,6 +199,7 @@ export function createApp(
     const refund = await executeRefund(id, gateway);
     if (!refund)
       throw new ApiError(404, 'NOT_FOUND', 'The refund was not found.');
+    await flushEmails();
     return c.json({ status: refund.status });
   });
   app.post('/api/refunds/:id/reject', requireAdmin, async (c) => {
@@ -189,6 +207,7 @@ export function createApp(
     const { id } = validate(idParams, c.req.param());
     await jsonBody(c, empty);
     const refund = await rejectRefund(id, c.get('user').email);
+    await flushEmails();
     return c.json({ status: refund.status });
   });
   app.get('/api/activity', async (c) => {

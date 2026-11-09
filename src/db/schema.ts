@@ -241,3 +241,58 @@ export const agentRuns = pgTable(
     index('agent_runs_complaint_id_idx').on(table.complaintId),
   ],
 );
+
+export const emailKind = pgEnum('email_kind', [
+  'agent_reply',
+  'refund_paid',
+  'refund_rejected',
+  'refund_failed',
+]);
+export const emailStatus = pgEnum('email_status', [
+  'pending',
+  'sent',
+  'failed',
+]);
+export const emails = pgTable(
+  'emails',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    dedupeKey: text('dedupe_key').notNull(),
+    kind: emailKind('kind').notNull(),
+    // Standalone/manual refunds have no complaint; the recipient still comes from
+    // their order's customer. Agent replies always supply a complaint ID.
+    complaintId: uuid('complaint_id'),
+    refundId: uuid('refund_id'),
+    toEmail: text('to_email').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    status: emailStatus('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastErrorCode: text('last_error_code'),
+    createdAt: createdAt(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ name: 'emails_pkey', columns: [table.id] }),
+    unique('emails_dedupe_key_unique').on(table.dedupeKey),
+    foreignKey({
+      name: 'emails_complaint_id_fkey',
+      columns: [table.complaintId],
+      foreignColumns: [complaints.id],
+    }),
+    foreignKey({
+      name: 'emails_refund_id_fkey',
+      columns: [table.refundId],
+      foreignColumns: [refunds.id],
+    }),
+    check('emails_attempts_nonnegative', sql`${table.attempts} >= 0`),
+    check(
+      'emails_sent_at_matches_status',
+      sql`(${table.status} = 'sent') = (${table.sentAt} is not null)`,
+    ),
+    index('emails_pending_created_at_idx')
+      .on(table.createdAt, table.id)
+      .where(sql`${table.status} = 'pending'`),
+    index('emails_complaint_id_idx').on(table.complaintId),
+  ],
+);

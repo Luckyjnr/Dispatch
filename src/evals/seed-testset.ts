@@ -35,7 +35,7 @@ export async function seedTestSet(cases: readonly GeneratedCase[]) {
   }
   return db.transaction(async (tx) => {
     await tx.execute(
-      sql`TRUNCATE TABLE sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
+      sql`TRUNCATE TABLE emails, sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
     );
     const seeded: {
       id: string;

@@ -105,7 +105,25 @@ export const inboxSchema = z.object({
   }),
   nextCursor: z.string().nullable(),
 });
+export const emailSchema = z.object({
+  kind: z.enum([
+    'agent_reply',
+    'refund_paid',
+    'refund_rejected',
+    'refund_failed',
+  ]),
+  subject: z.string(),
+  status: z.enum(['pending', 'sent', 'failed']),
+  toEmail: z.email(),
+  attempts: integer,
+  lastErrorCode: z.string().nullable(),
+  sentAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  isLatestReply: z.boolean(),
+});
+export type CustomerEmail = z.infer<typeof emailSchema>;
 export const complaintDetailSchema = z.object({
+  emails: z.array(emailSchema),
   complaint: z.object({
     id: z.uuid(),
     body: z.string(),

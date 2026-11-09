@@ -19,16 +19,23 @@ import { runAgent } from '../src/agent/run-agent.js';
 import { verifyPassword } from '../src/auth/passwords.js';
 import { logger } from '../src/lib/logger.js';
 import { testDb } from './db-helper.js';
+import { FakeMailTransport } from './fakes/fake-mail.js';
 import { FakeGateway } from './fakes/fake-gateway.js';
 import { FakeLlm } from './fakes/fake-llm.js';
 
 let gateway: FakeGateway;
+let emailTransport: FakeMailTransport;
 let app: ReturnType<typeof createApp>;
 beforeEach(async () => {
   await seedDatabase();
   gateway = new FakeGateway();
+  emailTransport = new FakeMailTransport();
   // Tests never inspect actual holdout files or use a real payment gateway.
-  app = createApp({ gateway, latestTest: () => Promise.resolve(null) });
+  app = createApp({
+    gateway,
+    emailTransport,
+    latestTest: () => Promise.resolve(null),
+  });
 });
 function post(
   path: string,
@@ -139,6 +146,7 @@ test('viewer cannot approve; admin approves and pays once with the email recorde
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ status: 'succeeded' });
   expect(gateway.calls).toBe(1);
+  expect(emailTransport.messages).toHaveLength(1);
   const [stored] = await testDb
     .select()
     .from(refunds)
@@ -365,7 +373,7 @@ test('unexpected errors never return driver, provider or holdout details', async
   const spy = vi.fn(() =>
     Promise.reject(new Error('secret SQL or provider response')),
   );
-  app = createApp({ gateway, latestTest: spy });
+  app = createApp({ gateway, emailTransport, latestTest: spy });
   const cookie = await signIn();
   const response = await app.request('/api/dashboard/summary', {
     headers: { Cookie: cookie },
@@ -404,7 +412,11 @@ test.each([false, true])(
         new Error('private message'),
         wrapped ? { cause: pg } : pg,
       );
-      app = createApp({ gateway, latestTest: () => Promise.reject(failure) });
+      app = createApp({
+        gateway,
+        emailTransport,
+        latestTest: () => Promise.reject(failure),
+      });
       const cookie = await signIn();
       expect(
         (
@@ -619,30 +631,28 @@ test('dashboard separates approved reserves from succeeded payments', async () =
 
 test('activity filters audit noise before applying the limit', async () => {
   const now = new Date();
-  await testDb
-    .insert(auditLog)
-    .values([
-      {
-        entityType: 'complaint',
-        entityId: '30000000-0000-4000-8000-000000000001',
-        action: 'complaint.escalated',
-        actor: 'agent',
-        data: { reason: 'Delivery question' },
-        createdAt: new Date(now.getTime() - 5000),
-      },
-      ...[
-        'refund.processing',
-        'refund.outcome_unknown',
-        'session.created',
-        'unknown.action',
-      ].map((action, index) => ({
-        entityType: 'complaint',
-        entityId: '30000000-0000-4000-8000-000000000001',
-        action,
-        actor: 'system' as const,
-        createdAt: new Date(now.getTime() + index),
-      })),
-    ]);
+  await testDb.insert(auditLog).values([
+    {
+      entityType: 'complaint',
+      entityId: '30000000-0000-4000-8000-000000000001',
+      action: 'complaint.escalated',
+      actor: 'agent',
+      data: { reason: 'Delivery question' },
+      createdAt: new Date(now.getTime() - 5000),
+    },
+    ...[
+      'refund.processing',
+      'refund.outcome_unknown',
+      'session.created',
+      'unknown.action',
+    ].map((action, index) => ({
+      entityType: 'complaint',
+      entityId: '30000000-0000-4000-8000-000000000001',
+      action,
+      actor: 'system' as const,
+      createdAt: new Date(now.getTime() + index),
+    })),
+  ]);
   const cookie = await signIn();
   const result: unknown = await (
     await app.request('/api/activity?limit=1', { headers: { Cookie: cookie } })
@@ -655,4 +665,48 @@ test('activity filters audit noise before applying the limit', async () => {
       time: new Date(now.getTime() - 5000).toISOString(),
     },
   ]);
+});
+
+test('complaint detail exposes delivery metadata for the latest reply and never email bodies', async () => {
+  const complaintId = '30000000-0000-4000-8000-000000000001';
+  const llm = new FakeLlm([
+    JSON.stringify({
+      orderNumber: 'DSP-0001',
+      intent: 'unclear',
+      refundScope: 'none',
+      issue: 'other',
+      amountRequestedCents: null,
+      mood: 'calm',
+      language: 'english',
+      suspicious: true,
+      summary: 'Needs review.',
+    }),
+  ]);
+  await runAgent(complaintId, llm);
+  const cookie = await signIn();
+  const get = async () =>
+    app.request(`/api/complaints/${complaintId}`, {
+      headers: { Cookie: cookie },
+    });
+  const body = z
+    .object({ emails: z.array(z.record(z.string(), z.unknown())) })
+    .parse(await (await get()).json());
+  expect(body.emails).toHaveLength(1);
+  expect(body.emails[0]).toMatchObject({
+    kind: 'agent_reply',
+    status: 'pending',
+    toEmail: 'ada@example.com',
+    attempts: 0,
+    sentAt: null,
+    isLatestReply: true,
+  });
+  expect(body.emails[0]).not.toHaveProperty('body');
+  const { sendPendingEmails } = await import('../src/email/sender.js');
+  await sendPendingEmails({ transport: emailTransport });
+  const delivered = z
+    .object({ emails: z.array(z.record(z.string(), z.unknown())) })
+    .parse(await (await get()).json());
+  expect(delivered.emails[0]).toMatchObject({ status: 'sent', attempts: 1 });
+  expect(typeof delivered.emails[0]?.sentAt).toBe('string');
+  expect(delivered.emails[0]).not.toHaveProperty('body');
 });

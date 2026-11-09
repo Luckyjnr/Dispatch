@@ -5,6 +5,7 @@ import {
   agentRuns,
   complaints,
   customers,
+  emails,
   orders,
   refunds,
 } from '../db/schema.js';
@@ -194,7 +195,26 @@ export async function complaintDetail(id: string) {
     }),
     raw: { tool: step.tool, args: step.args, result: step.result },
   }));
+  const notifications = await db
+    .select({
+      kind: emails.kind,
+      subject: emails.subject,
+      status: emails.status,
+      toEmail: emails.toEmail,
+      attempts: emails.attempts,
+      lastErrorCode: emails.lastErrorCode,
+      sentAt: emails.sentAt,
+      createdAt: emails.createdAt,
+      dedupeKey: emails.dedupeKey,
+    })
+    .from(emails)
+    .where(eq(emails.complaintId, id))
+    .orderBy(desc(emails.createdAt), desc(emails.id));
   return {
+    emails: notifications.map(({ dedupeKey, ...email }) => ({
+      ...email,
+      isLatestReply: run !== undefined && dedupeKey === `agent-reply:${run.id}`,
+    })),
     complaint: {
       id,
       body: row.complaint.body,
