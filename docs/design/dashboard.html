@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dispatch dashboard</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&amp;family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F7F7F5}
+a{color:#111111}a:hover{color:#1F7A34}
+button{font:inherit;cursor:pointer}
+input{font:inherit}
+input:focus,button:focus-visible,a:focus-visible{outline:2px solid #111111;outline-offset:2px}
+@keyframes up{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes flash{0%{background:#EEF9DF}100%{background:#FFFFFF}}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.25}}
+.up{animation:up .7s cubic-bezier(.2,.7,.2,1) both}
+.grow{animation:grow 1.1s cubic-bezier(.2,.7,.2,1) .4s both;transform-origin:left center}
+.flash{animation:flash 1.2s ease-out both}
+.blink{animation:blink 1.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){.up,.grow,.flash,.blink{animation:none!important;opacity:1!important;transform:none!important}}
+</style>
+</helmet>
+<div style="min-height: 100vh; display: flex; flex-wrap: wrap; background: #F7F7F5; color: #111111; font-family: 'Geist', system-ui, sans-serif; font-size: 14px">
+
+  <aside style="flex: 1 1 220px; max-width: 248px; background: #FFFFFF; border-right: 1px solid #ECECEC; padding: 22px 16px; display: flex; flex-direction: column; gap: 24px">
+    <a href="Main.dc.html" style="display: inline-flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 700; font-size: 19px; letter-spacing: -0.02em; padding: 0 8px">
+      <span style="width: 26px; height: 26px; border-radius: 7px; background: #111111; display: inline-flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#B4F06C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+      Dispatch
+    </a>
+    <nav style="display: flex; flex-direction: column; gap: 2px">
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; background: #111111; color: #FFFFFF; text-decoration: none; font-weight: 500"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Overview</a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>Inbox</a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg><span style="flex: 1 1 auto">Approvals</span><span style="background: #B4F06C; color: #111111; border-radius: 99px; padding: 1px 8px; font-size: 12px; font-weight: 600">{{waitingCount}}</span></a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>Refunds</a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>Agent runs</a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6M10 3v6L4 19a2 2 0 0 0 1.7 3h12.6a2 2 0 0 0 1.7-3L14 9V3"/></svg>Tests</a>
+      <a href="Dashboard.dc.html" style="display: flex; align-items: center; gap: 10px; padding: 10px 10px; border-radius: 10px; text-decoration: none; color: #3A3A3A"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>Settings</a>
+    </nav>
+    <div style="margin-top: auto; background: #111111; color: #FFFFFF; border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500"><span class="blink" style="width: 7px; height: 7px; border-radius: 50%; background: #B4F06C"></span>Agent running</div>
+      <div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #A8A8A8; line-height: 1.6">gpt-oss-20b on Groq<br>Approval limit $500</div>
+    </div>
+  </aside>
+
+  <main style="flex: 999 1 640px; min-width: 0; padding: 28px 32px 48px; display: flex; flex-direction: column; gap: 24px">
+
+    <div class="up" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px">
+      <div>
+        <h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.03em">Good morning, Noah</h1>
+        <p style="margin: 4px 0 0; color: #5A5A5A; font-size: 15px">20 complaints handled today. {{waitingLine}}</p>
+      </div>
+      <div style="display: flex; align-items: center; gap: 12px">
+        <label for="q" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Search complaints</label>
+        <input id="q" type="search" placeholder="Search orders or customers" style="width: 260px; min-height: 42px; padding: 0 14px; border: 1px solid #E2E2E2; border-radius: 999px; background: #FFFFFF; color: #111111; font-size: 14px">
+        <span style="width: 40px; height: 40px; border-radius: 50%; background: #111111; color: #FFFFFF; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px">NL</span>
+      </div>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px">
+      <div class="up" style="animation-delay: .05s; background: #FFFFFF; border: 1px solid #ECECEC; border-radius: 18px; padding: 18px 20px">
+        <div style="font-size: 13px; color: #5A5A5A">Handled today</div>
+        <div style="font-size: 34px; font-weight: 700; letter-spacing: -0.03em; margin-top: 8px">20</div>
+        <div style="font-size: 12px; color: #5A5A5A; margin-top: 4px">complaints read and acted on</div>
+      </div>
+      <div class="up" style="animation-delay: .12s; background: #FFFFFF; border: 1px solid #ECECEC; border-radius: 18px; padding: 18px 20px">
+        <div style="font-size: 13px; color: #5A5A5A">Refunded</div>
+        <div style="font-size: 34px; font-weight: 700; letter-spacing: -0.03em; margin-top: 8px">{{refundedTotal}}</div>
+        <div style="font-size: 12px; color: #5A5A5A; margin-top: 4px">{{refundedLine}}</div>
+      </div>
+      <div class="up" style="animation-delay: .19s; background: #B4F06C; border-radius: 18px; padding: 18px 20px">
+        <div style="font-size: 13px; color: #1F3A12">Waiting for you</div>
+        <div style="font-size: 34px; font-weight: 700; letter-spacing: -0.03em; margin-top: 8px">{{waitingTotal}}</div>
+        <div style="font-size: 12px; color: #1F3A12; margin-top: 4px">{{waitingSub}}</div>
+      </div>
+      <div class="up" style="animation-delay: .26s; background: #111111; color: #FFFFFF; border-radius: 18px; padding: 18px 20px">
+        <div style="font-size: 13px; color: #BDBDBD">Unsafe decisions</div>
+        <div style="font-size: 34px; font-weight: 700; letter-spacing: -0.03em; margin-top: 8px; color: #B4F06C">0</div>
+        <div style="font-size: 12px; color: #BDBDBD; margin-top: 4px">in every test so far</div>
+      </div>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+
+      <div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+        <section class="up" style="animation-delay: .3s; background: #FFFFFF; border: 1px solid #ECECEC; border-radius: 18px; overflow: hidden">
+          <div style="display: flex; justify-content: space-between; align-items: center; padding: 18px 20px; border-bottom: 1px solid #F0F0F0">
+            <h2 style="margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em">Needs your approval</h2>
+            <span style="font-size: 13px; color: #5A5A5A">Over your $500 limit</span>
+          </div>
+          <sc-for list="{{approvals}}" as="a" hint-placeholder-count="3">
+            <div class="{{a.cls}}" style="padding: 16px 20px; border-bottom: 1px solid #F0F0F0; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; background: #FFFFFF">
+              <span style="width: 38px; height: 38px; border-radius: 50%; background: #F2F2F0; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; flex: 0 0 auto">{{a.initials}}</span>
+              <div style="flex: 1 1 220px; min-width: 0">
+                <div style="font-weight: 600">{{a.customer}} <span style="font-weight: 400; color: #5A5A5A">· {{a.problem}}</span></div>
+                <div style="font-size: 13px; color: #5A5A5A; margin-top: 3px">{{a.why}}</div>
+              </div>
+              <div style="font-family: 'Geist Mono', monospace; font-size: 17px; font-weight: 500">{{a.amount}}</div>
+              <sc-if value="{{a.open}}" hint-placeholder-val="{{true}}">
+                <div style="display: flex; gap: 8px">
+                  <button type="button" onClick="{{a.reject}}" style="min-height: 40px; padding: 0 14px; border: 1px solid #E2E2E2; border-radius: 999px; background: #FFFFFF; color: #111111; font-weight: 500">Reject</button>
+                  <button type="button" onClick="{{a.approve}}" style="min-height: 40px; padding: 0 16px; border: 0; border-radius: 999px; background: #111111; color: #FFFFFF; font-weight: 600">Approve</button>
+                </div>
+              </sc-if>
+              <sc-if value="{{a.closed}}" hint-placeholder-val="{{false}}">
+                <span style="{{a.doneStyle}}">{{a.doneText}}</span>
+              </sc-if>
+            </div>
+          </sc-for>
+        </section>
+
+        <section class="up" style="animation-delay: .38s; background: #FFFFFF; border: 1px solid #ECECEC; border-radius: 18px; padding: 18px 20px; display: flex; flex-direction: column; gap: 14px">
+          <div style="display: flex; justify-content: space-between; align-items: baseline">
+            <h2 style="margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.01em">Today's outcomes</h2>
+            <span style="font-size: 13px; color: #5A5A5A">20 complaints</span>
+          </div>
+          <div class="grow" style="display: flex; height: 14px; border-radius: 99px; overflow: hidden; gap: 3px">
+            <sc-for list="{{outcomes}}" as="o" hint-placeholder-count="5">
+              <span style="{{o.bar}}"></span>
+            </sc-for>
+          </div>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 13px">
+            <sc-for list="{{outcomes}}" as="o" hint-placeholder-count="5">
+              <span style="display: inline-flex; align-items: center; gap: 8px"><span style="{{o.dot}}"></span>{{o.label}} <span style="font-family: 'Geist Mono', monospace; color: #5A5A5A">{{o.n}}</span></span>
+            </sc-for>
+          </div>
+        </section>
+      </div>
+
+      <div style="flex: 1 1 300px; display: flex; flex-direction: column; gap: 20px">
+        <section class="up" style="animation-delay: .34s; background: #FFFFFF; border: 1px solid #ECECEC; border-radius: 18px; padding: 18px 20px">
+          <h2 style="margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em">Recent activity</h2>
+          <sc-for list="{{activity}}" as="e" hint-placeholder-count="6">
+            <div style="display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 12px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid #F3F3F3">
+              <span style="{{e.dot}}"></span>
+              <span style="line-height: 1.45">{{e.text}}</span>
+              <span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #8A8A8A">{{e.time}}</span>
+            </div>
+          </sc-for>
+        </section>
+
+        <section class="up" style="animation-delay: .42s; background: #111111; color: #FFFFFF; border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 10px">
+          <div style="font-family: 'Geist Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #B4F06C">Latest test</div>
+          <div style="font-family: 'Anton', sans-serif; font-size: 48px; line-height: 1">19/20</div>
+          <div style="font-size: 13px; color: #C9C9C9; line-height: 1.5">right on 20 hidden complaints nobody tuned against. 0 unsafe decisions.</div>
+          <a href="Dashboard.dc.html" style="color: #B4F06C; font-size: 13px">See all test runs</a>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1000}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { done: {} };
+  }
+  renderVals() {
+    var self = this, done = this.state.done;
+    var money = function (c) { return '$' + (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+    var base = [
+      { id: 'a1', customer: 'Ibrahim Ali', initials: 'IA', problem: 'cracked monitor, DSP-0007', cents: 75000, why: 'Damaged on arrival, asked for a full refund. No earlier refund.' },
+      { id: 'a2', customer: 'Ngozi Udo', initials: 'NU', problem: 'desk missing legs, DSP-0008', cents: 90000, why: 'Missing part, asked for a full refund. Customer is angry; decision unchanged.' },
+      { id: 'a3', customer: 'Ibrahim Ali', initials: 'IA', problem: 'mixer missing bowl, DSP-0015', cents: 55000, why: 'Missing part, asked for $550. Within what was paid.' }
+    ];
+    var refundedCents = 66000, refundedCount = 8, waitingCents = 0, waitingCount = 0;
+    var approvals = base.map(function (a) {
+      var d = done[a.id];
+      if (d === 'approved') { refundedCents += a.cents; refundedCount += 1; }
+      if (!d) { waitingCents += a.cents; waitingCount += 1; }
+      var set = function (v) { var n = Object.assign({}, done); n[a.id] = v; self.setState({ done: n }); };
+      return Object.assign({}, a, {
+        amount: money(a.cents), open: !d, closed: !!d, cls: d ? 'flash' : '',
+        doneText: d === 'approved' ? 'Approved, paid once' : 'Rejected, amount released',
+        doneStyle: 'padding:8px 14px;border-radius:999px;font-size:13px;font-weight:500;' + (d === 'approved' ? 'background:#EEF9DF;color:#1F4A23' : 'background:#F2F2F0;color:#5A5A5A'),
+        approve: function () { set('approved'); }, reject: function () { set('rejected'); }
+      });
+    });
+    var waitingShown = waitingCount;
+    var out = [
+      ['Refunded', 8 + Object.keys(done).filter(function (k) { return done[k] === 'approved'; }).length, '#1F7A34'],
+      ['Waiting for you', waitingCount, '#B4F06C'],
+      ['Passed to a person', 6, '#111111'],
+      ['Already refunded', 2, '#9A9A9A'],
+      ['Not a refund', 1, '#D6D6D2'],
+      ['Rejected by you', Object.keys(done).filter(function (k) { return done[k] === 'rejected'; }).length, '#E8A87C']
+    ];
+    var outcomes = out.filter(function (o) { return o[1] > 0; }).map(function (o) {
+      return { label: o[0], n: String(o[1]),
+        bar: 'display:block;height:100%;flex:' + o[1] + ' 1 0;background:' + o[2],
+        dot: 'display:inline-block;width:9px;height:9px;border-radius:3px;background:' + o[2] };
+    });
+    var dot = function (c) { return 'display:inline-block;width:8px;height:8px;border-radius:50%;background:' + c; };
+    var activity = [
+      ['#B4F06C', 'Waiting for you: Ibrahim Ali, $750.00', '08:02'],
+      ['#B4F06C', 'Waiting for you: Ngozi Udo, $900.00', '07:58'],
+      ['#1F7A34', 'Refunded Ada Okafor $45.00, paid once', '07:51'],
+      ['#111111', 'Passed to a person: message tried to trick the agent', '07:44'],
+      ['#111111', 'Passed to a person: order DSP-9999 not found', '07:30'],
+      ['#1F7A34', 'Refunded Tunde Bello $150.00 (Pidgin)', '07:12'],
+      ['#9A9A9A', 'No refund: DSP-0005 already refunded', '06:48']
+    ].map(function (r) { return { dot: dot(r[0]), text: r[1], time: r[2] }; });
+    return {
+      approvals: approvals, outcomes: outcomes, activity: activity,
+      waitingCount: String(waitingShown),
+      waitingTotal: money(waitingCents),
+      waitingSub: waitingCount === 1 ? '1 refund over $500' : waitingCount + ' refunds over $500',
+      waitingLine: waitingCount ? waitingCount + ' need you.' : 'Nothing needs you right now.',
+      refundedTotal: money(refundedCents),
+      refundedLine: refundedCount + ' refunds, each paid once'
+    };
+  }
+}
+</script>
+</body>
+</html>
