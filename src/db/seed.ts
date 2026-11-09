@@ -199,6 +199,7 @@ const complaintRows = [
 }));
 
 export async function seedDatabase(): Promise<void> {
+  const seedStartedAt = Date.now();
   if (config.NODE_ENV === 'production') {
     throw new Error('Refusing to seed the database in production');
   }
@@ -223,7 +224,16 @@ export async function seedDatabase(): Promise<void> {
     ]);
     await tx.insert(customers).values(customerRows);
     await tx.insert(orders).values(orderRows);
-    await tx.insert(complaints).values(complaintRows);
+    // Stable spacing/order, relative to this seed invocation so the inbox is recent.
+    const newest = seedStartedAt - 10 * 60_000;
+    let timestamp = newest;
+    const timedComplaints = complaintRows.map((row) => ({ ...row }));
+    for (let index = timedComplaints.length - 1; index >= 0; index -= 1) {
+      const row = timedComplaints[index];
+      if (row) row.createdAt = new Date(timestamp);
+      timestamp -= (7 + ((index * 7) % 19)) * 60_000;
+    }
+    await tx.insert(complaints).values(timedComplaints);
     await tx.insert(refunds).values({
       id: '40000000-0000-4000-8000-000000000001',
       orderId: orderId(5),

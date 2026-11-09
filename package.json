@@ -40,7 +40,8 @@
     "agent:one": "tsx src/scripts/agent-one.ts",
     "eval:agent": "tsx src/scripts/eval-agent.ts",
     "testset:build": "tsx src/scripts/build-testset.ts",
-    "eval:testset": "tsx src/scripts/eval-testset.ts"
+    "eval:testset": "tsx src/scripts/eval-testset.ts",
+    "refunds:payout": "tsx src/scripts/refunds-payout.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

@@ -71,7 +71,8 @@ export async function dashboardSummary() {
   }
   return {
     handledToday: integer(handled?.count),
-    refunded: await total(['succeeded', 'approved']),
+    paid: await total(['succeeded']),
+    approved: await total(['approved']),
     waiting: await total(['pending_approval']),
     outcomes,
   };
@@ -158,12 +159,12 @@ export async function activity(limit: number) {
       message = `${name}'s ${amount} refund is waiting for approval.`;
     } else if (row.action === 'complaint.escalated') {
       kind = 'escalated';
-      message = `Passed ${name}'s complaint to a human.`;
+      message = `Passed ${name}'s complaint to a person.`;
     } else if (row.action === 'refund.approved')
       message = `Approved ${name}'s ${amount} refund.`;
     else if (row.action === 'refund.rejected') {
       kind = 'no_refund';
-      message = `Declined ${name}'s refund request.`;
+      message = `Rejected ${name}'s refund request.`;
     } else if (row.action === 'agent.finished' && data.status === 'no_refund') {
       kind = 'no_refund';
       message = `Closed ${name}'s complaint without a new refund.`;

@@ -1,0 +1,34 @@
+import { expect, test } from 'vitest';
+import { formatTime } from '../web/lib/time.js';
+import { statusInfo } from '../web/lib/status.js';
+test('local times use today, yesterday and a short date', () => {
+  const now = new Date(2026, 10, 9, 12, 0);
+  expect(formatTime(new Date(2026, 10, 9, 8, 2).toISOString(), now)).toBe(
+    'Today, 08:02',
+  );
+  expect(formatTime(new Date(2026, 10, 8, 17, 40).toISOString(), now)).toBe(
+    'Yesterday, 17:40',
+  );
+  expect(formatTime(new Date(2026, 10, 3, 8, 2).toISOString(), now)).toBe(
+    '3 Nov, 08:02',
+  );
+  expect(
+    formatTime(
+      new Date(2026, 9, 31, 17, 40).toISOString(),
+      new Date(2026, 10, 1, 0, 1),
+    ),
+  ).toBe('Yesterday, 17:40');
+});
+test.each([
+  ['pending_approval', 'Waiting for approval'],
+  ['approved', 'Approved'],
+  ['processing', 'Paying'],
+  ['succeeded', 'Paid'],
+  ['failed', 'Payment failed'],
+  ['rejected', 'Rejected'],
+  ['escalated', 'Passed to a person'],
+  ['no_refund', 'Already refunded'],
+  ['not_a_refund', 'Not a refund'],
+])('shared label for %s', (status, label) => {
+  expect(statusInfo(status).label).toBe(label);
+});

@@ -4,6 +4,7 @@ import { AccountMenu } from '../../components/account-menu';
 import { InboxList } from '../../components/inbox-list';
 import { apiGet, currentUser } from '../../lib/api';
 import { inboxSchema, inboxStatuses, summarySchema } from '../../lib/contracts';
+export const metadata = { title: 'Inbox' };
 export default async function InboxPage({
   searchParams,
 }: {

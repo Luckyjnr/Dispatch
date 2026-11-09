@@ -7,7 +7,8 @@ export const userSchema = z.object({
 });
 export const summarySchema = z.object({
   handledToday: integer,
-  refunded: z.object({ cents: integer, count: integer }),
+  paid: z.object({ cents: integer, count: integer }),
+  approved: z.object({ cents: integer, count: integer }),
   waiting: z.object({ cents: integer, count: integer }),
   outcomes: z.object({
     refund_requested: integer,
@@ -70,6 +71,7 @@ export const inboxStatuses = [
   'refunded',
   'already',
   'other',
+  'unhandled',
 ] as const;
 export const inboxSchema = z.object({
   items: z.array(
@@ -80,6 +82,7 @@ export const inboxSchema = z.object({
       preview: z.string(),
       status: z.enum(inboxStatuses),
       amount: integer.nullable(),
+      refundStatus: refundResultSchema.shape.status.nullable(),
       createdAt: z.iso.datetime(),
     }),
   ),
@@ -90,6 +93,7 @@ export const inboxSchema = z.object({
     refunded: integer,
     already: integer,
     other: integer,
+    unhandled: integer,
   }),
   nextCursor: z.string().nullable(),
 });
@@ -107,6 +111,7 @@ export const complaintDetailSchema = z.object({
       paid: integer,
       refunded: integer,
       refundedBefore: integer,
+      reserved: integer,
       left: integer,
     })
     .nullable(),

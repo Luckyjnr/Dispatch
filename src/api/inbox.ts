@@ -19,6 +19,7 @@ export const statuses = [
   'refunded',
   'already',
   'other',
+  'unhandled',
 ] as const;
 const cursorSchema = z.strictObject({
   at: z.iso.datetime({ offset: true }),
@@ -56,10 +57,11 @@ const latestRefunds = db
   .as('latest_refunds');
 const category = sql<string>`case
   when ${latestRefunds.status} = 'pending_approval' then 'waiting'
-  when ${complaints.status} = 'needs_human' or ${latestRuns.outcome} in ('escalated', 'not_a_refund') then 'human'
+  when ${latestRuns.outcome} = 'not_a_refund' then 'other'
+  when ${complaints.status} = 'needs_human' or ${latestRuns.outcome} = 'escalated' then 'human'
   when ${latestRefunds.status} in ('approved', 'processing', 'succeeded') then 'refunded'
   when ${latestRuns.outcome} = 'no_refund' then 'already'
-  else 'other' end`;
+  else 'unhandled' end`;
 export async function complaintList(input: z.output<typeof inboxQuery>) {
   const pattern = `%${input.q.replace(/[\\%_]/g, '\\$&')}%`;
   const search = input.q
@@ -79,6 +81,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
         preview: sql<string>`left(${complaints.body}, 140)`,
         status: category.as('inbox_status'),
         amount: latestRefunds.amount,
+        refundStatus: latestRefunds.status,
         createdAt: complaints.createdAt,
         cursorAt: sql<string>`to_char(${complaints.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
@@ -93,6 +96,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
     refunded: 0,
     already: 0,
     other: 0,
+    unhandled: 0,
   };
   // Counts include the search but not the active tab or cursor.
   const groups = await db
@@ -137,6 +141,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
       preview: item.preview,
       status: item.status,
       amount: item.amount,
+      refundStatus: item.refundStatus,
       createdAt: item.createdAt,
     })),
     counts,
@@ -208,6 +213,16 @@ export async function complaintDetail(id: string) {
                 ? refund.amount
                 : 0),
           ),
+          reserved:
+            refund &&
+            [
+              'requested',
+              'pending_approval',
+              'approved',
+              'processing',
+            ].includes(refund.status)
+              ? refund.amount
+              : 0,
           left: order.amountTotal - order.amountRefunded,
         }
       : null,

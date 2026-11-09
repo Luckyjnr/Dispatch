@@ -264,7 +264,8 @@ test('summary uses seeded amounts and latest run per complaint; fake LLM uses no
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     handledToday: 1,
-    refunded: { cents: 6000, count: 1 },
+    paid: { cents: 6000, count: 1 },
+    approved: { cents: 0, count: 0 },
     waiting: { cents: refund.amount, count: 1 },
     outcomes: {
       refund_requested: 0,
@@ -505,6 +506,7 @@ test('inbox tabs use the latest run and refund; detail exposes facts and plain t
       ],
     },
     { complaintId: already.id, outcome: 'no_refund' },
+    { complaintId: other.id, outcome: 'not_a_refund' },
   ]);
   const responseSchema = z.object({
     items: z.array(z.object({ id: z.uuid() })),
@@ -518,6 +520,7 @@ test('inbox tabs use the latest run and refund; detail exposes facts and plain t
   for (const [status, id] of [
     ['human', human.id],
     ['already', already.id],
+    ['other', other.id],
   ] as const) {
     const page = responseSchema.parse(
       await (
@@ -529,10 +532,10 @@ test('inbox tabs use the latest run and refund; detail exposes facts and plain t
   }
   const otherPage = responseSchema.parse(
     await (
-      await app.request('/api/complaints?status=other', { headers })
+      await app.request('/api/complaints?status=unhandled', { headers })
     ).json(),
   );
-  expect(otherPage.items).toHaveLength(18);
+  expect(otherPage.items).toHaveLength(17);
   const detail: unknown = await (
     await app.request(`/api/complaints/${human.id}`, { headers })
   ).json();
@@ -590,4 +593,26 @@ test('inbox tabs use the latest run and refund; detail exposes facts and plain t
       expect(page.items.some((item) => item.id === human.id)).toBe(true);
     else expect(page.items).toHaveLength(0); // Search the complaint, never the agent's private trace.
   }
+});
+
+test('dashboard separates approved reserves from succeeded payments', async () => {
+  const [order] = await testDb
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNumber, 'DSP-0001'));
+  if (!order) throw new Error('Missing seed order');
+  await requestRefund({
+    orderId: order.id,
+    amount: 4500,
+    reason: 'Damaged bowl',
+    decidedBy: 'agent',
+  });
+  const cookie = await signIn();
+  const result: unknown = await (
+    await app.request('/api/dashboard/summary', { headers: { Cookie: cookie } })
+  ).json();
+  expect(result).toMatchObject({
+    paid: { cents: 6000, count: 1 },
+    approved: { cents: 4500, count: 1 },
+  });
 });

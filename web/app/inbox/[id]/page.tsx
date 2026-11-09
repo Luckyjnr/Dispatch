@@ -4,16 +4,28 @@ import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { Sidebar } from '../../../components/sidebar';
 import { AccountMenu } from '../../../components/account-menu';
-import { ApprovalPanel } from '../../../components/approval-panel';
+import { RefundCard } from '../../../components/refund-card';
+import { ComplaintFacts } from '../../../components/complaint-facts';
+import { LocalTime } from '../../../components/local-time';
+import { statusInfo } from '../../../lib/status';
+import { cache } from 'react';
 import { apiGet, currentUser } from '../../../lib/api';
 import { complaintDetailSchema, summarySchema } from '../../../lib/contracts';
 import { money } from '../../../lib/format';
-function plain(value: unknown): string {
-  if (value === null || value === undefined) return 'Not stated';
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  return typeof value === 'string'
-    ? value.replaceAll('_', ' ')
-    : JSON.stringify(value);
+const loadComplaint = cache(async (id: string) => {
+  const user = await currentUser();
+  if (!user) redirect('/login');
+  if (!z.uuid().safeParse(id).success) notFound();
+  return apiGet(`/api/complaints/${id}`, complaintDetailSchema);
+});
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  const data = await loadComplaint(id);
+  return { title: data.customer.name ?? 'Customer' };
 }
 export default async function ComplaintPage({
   params,
@@ -25,14 +37,11 @@ export default async function ComplaintPage({
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
   const [data, summary] = await Promise.all([
-    apiGet(`/api/complaints/${id}`, complaintDetailSchema),
+    loadComplaint(id),
     apiGet('/api/dashboard/summary', summarySchema),
   ]);
   const { complaint, customer, order, refund, latestRun, steps } = data;
-  const status =
-    refund?.status.replaceAll('_', ' ') ??
-    latestRun?.outcome?.replaceAll('_', ' ') ??
-    'Not handled yet';
+  const status = statusInfo(refund?.status ?? latestRun?.outcome);
   return (
     <div className="dashboard-shell">
       <Sidebar active="inbox" waiting={summary.waiting.count} />
@@ -47,19 +56,11 @@ export default async function ComplaintPage({
             </p>
             <h1>{customer.name ?? 'Customer'}</h1>
             <p>
-              {customer.email} ·{' '}
-              <time dateTime={complaint.createdAt}>
-                {new Date(complaint.createdAt).toLocaleString('en-GB', {
-                  timeZone: 'UTC',
-                })}{' '}
-                UTC
-              </time>
+              {customer.email} · <LocalTime value={complaint.createdAt} />
             </p>
-            <span
-              className={`inbox-status ${refund?.status === 'pending_approval' ? 'waiting' : ''}`}
-            >
+            <span className={`inbox-status status-${status.colour}`}>
               <i />
-              {status}
+              {status.label}
             </span>
           </div>
           <AccountMenu user={user} />
@@ -73,22 +74,7 @@ export default async function ComplaintPage({
             <section className="panel detail-card">
               <h2>What the agent understood</h2>
               {latestRun?.facts ? (
-                <dl className="facts-grid">
-                  {Object.entries(latestRun.facts).map(([key, value]) => (
-                    <div
-                      key={key}
-                      className={key === 'summary' ? 'fact-summary' : undefined}
-                    >
-                      <dt>{key.replace(/([A-Z])/g, ' $1')}</dt>
-                      <dd>
-                        {key === 'amountRequestedCents' &&
-                        typeof value === 'number'
-                          ? money(value)
-                          : plain(value)}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
+                <ComplaintFacts facts={latestRun.facts} />
               ) : (
                 <p>No extracted facts are available.</p>
               )}
@@ -128,7 +114,11 @@ export default async function ComplaintPage({
                       <dd>{money(order.refundedBefore)}</dd>
                     </div>
                     <div>
-                      <dt>Left</dt>
+                      <dt>Reserved for this refund</dt>
+                      <dd>{money(order.reserved)}</dd>
+                    </div>
+                    <div>
+                      <dt>Left after this refund</dt>
                       <dd>{money(order.left)}</dd>
                     </div>
                   </dl>
@@ -140,50 +130,7 @@ export default async function ComplaintPage({
                 <p>No matching order was found for this customer.</p>
               )}
             </section>
-            <section className="panel detail-card">
-              <h2>Refund</h2>
-              {refund ? (
-                <>
-                  <strong className="refund-value mono">
-                    {money(refund.amount)}
-                  </strong>
-                  <p>{refund.status.replaceAll('_', ' ')}</p>
-                  <p className="plain-copy">{refund.reason}</p>
-                  {refund.approvedBy && (
-                    <p>
-                      Approved by {refund.approvedBy}
-                      {refund.approvedAt
-                        ? ` on ${new Date(refund.approvedAt).toLocaleString('en-GB', { timeZone: 'UTC' })} UTC`
-                        : ''}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p>No refund was requested.</p>
-              )}
-            </section>
-            {refund && (
-              <ApprovalPanel
-                role={user.role}
-                hideWhenEmpty
-                approvals={
-                  refund.status === 'pending_approval'
-                    ? [
-                        {
-                          id: refund.id,
-                          complaintId: id,
-                          customerName: customer.name,
-                          orderNumber:
-                            order?.number ?? complaint.orderNumber ?? 'Order',
-                          amount: refund.amount,
-                          complaintText: null,
-                          reason: refund.reason,
-                        },
-                      ]
-                    : []
-                }
-              />
-            )}
+            <RefundCard refund={refund} role={user.role} />
             <section className="panel detail-card">
               <h2>Agent run</h2>
               {latestRun ? (

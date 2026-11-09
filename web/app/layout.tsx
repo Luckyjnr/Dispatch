@@ -31,7 +31,7 @@ export const metadata: Metadata = {
     ],
   },
   title: {
-    default: 'Dispatch — Refunds, paid once.',
+    default: 'Dispatch · Refunds, paid once.',
     template: '%s · Dispatch',
   },
   description:

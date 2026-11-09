@@ -1399,18 +1399,6 @@ svg {
   flex-basis: 0;
   height: 100%;
 }
-.outcome-color.refund_requested {
-  background: var(--color-green);
-}
-.outcome-color.escalated {
-  background: var(--color-ink);
-}
-.outcome-color.no_refund {
-  background: #777;
-}
-.outcome-color.not_a_refund {
-  background: var(--color-lime);
-}
 .outcome-legend {
   display: flex;
   flex-wrap: wrap;
@@ -1460,16 +1448,6 @@ svg {
   height: 8px;
   border-radius: 50%;
   background: var(--color-muted);
-}
-.activity-dot.refunded {
-  background: var(--color-green);
-}
-.activity-dot.waiting {
-  background: var(--color-lime);
-  border: 1px solid var(--color-green);
-}
-.activity-dot.escalated {
-  background: var(--color-ink);
 }
 .activity-list time {
   font-family: var(--font-geist-mono), monospace;
@@ -2175,7 +2153,6 @@ svg {
   align-items: center;
   gap: 7px;
   font-size: 12px;
-  text-transform: capitalize;
 }
 .inbox-status i {
   width: 7px;
@@ -2183,11 +2160,6 @@ svg {
   border-radius: 50%;
   background: #777;
   flex-shrink: 0;
-}
-.inbox-status.waiting i,
-.inbox-status.human i {
-  background: #1f7a34;
-  box-shadow: 0 0 0 3px #eef9df;
 }
 .load-more {
   display: block;
@@ -2235,7 +2207,6 @@ svg {
 .facts-grid dt {
   font-size: 11px;
   color: #5a5a5a;
-  text-transform: capitalize;
   margin-bottom: 8px;
 }
 .facts-grid dd {
@@ -2378,4 +2349,77 @@ svg {
 }
 .complaint-secondary .approvals-panel {
   animation: none;
+}
+
+.status-label {
+  margin: 10px 0;
+  font-size: 13px;
+}
+.status-action {
+  color: #285c20;
+}
+.inbox-status.status-action i {
+  background: #b4f06c;
+  box-shadow: 0 0 0 3px #eef9df;
+}
+.status-positive {
+  color: #1f7a34;
+}
+.inbox-status.status-positive i {
+  background: #1f7a34;
+}
+.status-negative {
+  color: #a12424;
+}
+.inbox-status.status-negative i {
+  background: #a12424;
+}
+.status-neutral {
+  color: #5a5a5a;
+}
+.facts-more {
+  margin-top: 24px;
+  font-size: 13px;
+}
+.facts-more summary {
+  cursor: pointer;
+}
+.facts-more dt {
+  color: #5a5a5a;
+  margin-top: 16px;
+}
+.facts-more dd {
+  margin: 6px 0;
+}
+.refund-controls {
+  flex-basis: 100%;
+}
+.refund-controls .viewer-note {
+  border-radius: 8px;
+  margin: 12px 0;
+  padding: 12px;
+}
+.refund-controls .approval-actions {
+  margin-top: 18px;
+}
+.refund-action-result {
+  margin-top: 14px;
+  font-size: 13px;
+}
+
+.outcome-color.status-action,
+.activity-dot.status-action {
+  background: #b4f06c;
+}
+.outcome-color.status-positive,
+.activity-dot.status-positive {
+  background: #1f7a34;
+}
+.outcome-color.status-neutral,
+.activity-dot.status-neutral {
+  background: #5a5a5a;
+}
+.outcome-color.status-negative,
+.activity-dot.status-negative {
+  background: #a12424;
 }

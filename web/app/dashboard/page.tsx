@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { LocalTime } from '../../components/local-time';
+import { activityStatusInfo, statusInfo } from '../../lib/status';
 import { redirect } from 'next/navigation';
 import { apiGet, currentUser } from '../../lib/api';
 import {
@@ -14,10 +16,10 @@ import { ApprovalPanel } from '../../components/approval-panel';
 export const metadata = { title: 'Overview' };
 export const dynamic = 'force-dynamic';
 const outcomeLabels = {
-  refund_requested: 'Refund requested',
-  escalated: 'Passed to a person',
-  no_refund: 'No new refund',
-  not_a_refund: 'Not a refund',
+  refund_requested: statusInfo('refund_requested').label,
+  escalated: statusInfo('escalated').label,
+  no_refund: statusInfo('no_refund').label,
+  not_a_refund: statusInfo('not_a_refund').label,
 } as const;
 export default async function DashboardPage() {
   const user = await currentUser();
@@ -60,8 +62,11 @@ export default async function DashboardPage() {
           </section>
           <section className="metric up delay-2">
             <h2>Refunded</h2>
-            <strong>{money(summary.refunded.cents)}</strong>
-            <p>{summary.refunded.count} refunds approved or paid</p>
+            <strong>{money(summary.paid.cents)}</strong>
+            <p>{summary.paid.count} refunds paid</p>
+            {summary.approved.count > 0 && (
+              <p>{summary.approved.count} approved, waiting to be paid</p>
+            )}
           </section>
           <section className="metric metric-lime up delay-3">
             <h2>Waiting for you</h2>
@@ -113,7 +118,7 @@ export default async function DashboardPage() {
                     .map((key) => (
                       <span
                         key={key}
-                        className={`outcome-color ${key}`}
+                        className={`outcome-color status-${statusInfo(key).colour}`}
                         style={{ flexGrow: summary.outcomes[key] }}
                       />
                     ))}
@@ -126,7 +131,9 @@ export default async function DashboardPage() {
                   Object.keys(outcomeLabels) as (keyof typeof outcomeLabels)[]
                 ).map((key) => (
                   <li key={key}>
-                    <span className={`legend-dot outcome-color ${key}`} />
+                    <span
+                      className={`legend-dot outcome-color status-${statusInfo(key).colour}`}
+                    />
                     {outcomeLabels[key]}{' '}
                     <span className="mono">{summary.outcomes[key]}</span>
                   </li>
@@ -141,7 +148,6 @@ export default async function DashboardPage() {
             >
               <header className="panel-heading">
                 <h2 id="activity-title">Recent activity</h2>
-                <span>UTC</span>
               </header>
               {activity.length === 0 ? (
                 <p className="empty-state">
@@ -151,7 +157,9 @@ export default async function DashboardPage() {
                 <ol className="activity-list">
                   {activity.map((event) => (
                     <li key={event.id}>
-                      <span className={`activity-dot ${event.kind}`} />
+                      <span
+                        className={`activity-dot status-${activityStatusInfo(event.kind).colour}`}
+                      />
                       <span>
                         {event.complaintId ? (
                           <Link href={`/inbox/${event.complaintId}`}>
@@ -161,16 +169,7 @@ export default async function DashboardPage() {
                           event.message
                         )}
                       </span>
-                      <time
-                        dateTime={event.time}
-                        title={new Date(event.time).toUTCString()}
-                      >
-                        {new Intl.DateTimeFormat('en-GB', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          timeZone: 'UTC',
-                        }).format(new Date(event.time))}
-                      </time>
+                      <LocalTime value={event.time} />
                     </li>
                   ))}
                 </ol>
@@ -192,14 +191,7 @@ export default async function DashboardPage() {
                     right on independent complaints.{' '}
                     {summary.latestTest.safetyViolations} unsafe decisions.
                   </p>
-                  <time dateTime={summary.latestTest.date}>
-                    {new Intl.DateTimeFormat('en-GB', {
-                      day: 'numeric',
-                      month: 'short',
-                      year: 'numeric',
-                      timeZone: 'UTC',
-                    }).format(new Date(summary.latestTest.date))}
-                  </time>
+                  <LocalTime value={summary.latestTest.date} />
                 </>
               ) : (
                 <>

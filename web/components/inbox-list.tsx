@@ -3,15 +3,9 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { inboxSchema, inboxStatuses, type Inbox } from '../lib/contracts';
+import { LocalTime } from './local-time';
+import { inboxTabs, inboxStatusInfo } from '../lib/status';
 import { money } from '../lib/format';
-export const statusWords = {
-  all: 'All',
-  waiting: 'Waiting for approval',
-  human: 'Needs a person',
-  refunded: 'Refund requested',
-  already: 'Already refunded',
-  other: 'Other',
-};
 export function InboxList({
   initial,
   status,
@@ -84,8 +78,7 @@ export function InboxList({
             href={`/inbox?${new URLSearchParams({ status: tab, ...(query ? { q: query } : {}) })}`}
             aria-current={status === tab ? 'page' : undefined}
           >
-            {statusWords[tab]}{' '}
-            <span className="mono">{initial.counts[tab]}</span>
+            {inboxTabs[tab]} <span className="mono">{initial.counts[tab]}</span>
           </Link>
         ))}
       </nav>
@@ -97,18 +90,15 @@ export function InboxList({
           <Link className="inbox-row" href={`/inbox/${item.id}`} key={item.id}>
             <div className="inbox-row-heading">
               <strong>{item.customerName ?? 'Customer'}</strong>
-              <time dateTime={item.createdAt}>
-                {new Date(item.createdAt).toLocaleString('en-GB', {
-                  timeZone: 'UTC',
-                })}{' '}
-                UTC
-              </time>
+              <LocalTime value={item.createdAt} />
             </div>
             <p className="inbox-preview">{item.preview}</p>
             <div className="inbox-row-meta">
-              <span className={`inbox-status ${item.status}`}>
+              <span
+                className={`inbox-status status-${inboxStatusInfo(item.status, item.refundStatus).colour}`}
+              >
                 <i />
-                {statusWords[item.status]}
+                {inboxStatusInfo(item.status, item.refundStatus).label}
               </span>
               <span className="mono">
                 {item.orderNumber ?? 'No order number'}
