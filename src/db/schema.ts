@@ -217,6 +217,7 @@ export const agentRuns = pgTable(
     model: text('model'),
     outcome: text('outcome'),
     finalReply: text('final_reply'),
+    facts: jsonb('facts'),
     steps: jsonb('steps')
       .notNull()
       .default(sql`'[]'::jsonb`),

@@ -1,6 +1,6 @@
 import 'server-only';
 import { cookies } from 'next/headers';
-import { redirect } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
 import { userSchema } from './contracts';
 
@@ -23,7 +23,9 @@ export async function apiGet<T>(
 ): Promise<T> {
   const result = await response(path);
   if (result.status === 401) redirect('/login');
-  if (!result.ok) throw new Error('Dashboard data is temporarily unavailable.');
+  if (result.status === 404) notFound();
+  if (!result.ok)
+    throw new Error('Application data is temporarily unavailable.');
   const raw: unknown = await result.json();
   const parsed = schema.safeParse(raw);
   if (!parsed.success) throw new Error('Dashboard data could not be loaded.');

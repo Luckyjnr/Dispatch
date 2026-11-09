@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { apiGet, currentUser } from '../../lib/api';
 import {
@@ -32,7 +33,7 @@ export default async function DashboardPage() {
   );
   return (
     <div className="dashboard-shell">
-      <Sidebar />
+      <Sidebar waiting={summary.waiting.count} />
       <main id="main" className="dashboard-main">
         <header className="dashboard-header up">
           <div>
@@ -151,7 +152,15 @@ export default async function DashboardPage() {
                   {activity.map((event) => (
                     <li key={event.id}>
                       <span className={`activity-dot ${event.kind}`} />
-                      <span>{event.message}</span>
+                      <span>
+                        {event.complaintId ? (
+                          <Link href={`/inbox/${event.complaintId}`}>
+                            {event.message}
+                          </Link>
+                        ) : (
+                          event.message
+                        )}
+                      </span>
                       <time
                         dateTime={event.time}
                         title={new Date(event.time).toUTCString()}

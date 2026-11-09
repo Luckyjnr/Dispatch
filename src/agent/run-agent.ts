@@ -416,6 +416,7 @@ export async function runAgent(
         model,
         outcome,
         finalReply: reply,
+        facts: extraction.ok ? extraction.facts : null,
         steps,
         stepCount: steps.length,
         repairs: steps.filter((step) => step.repaired).length,

@@ -27,6 +27,7 @@ export const summarySchema = z.object({
 export const approvalsSchema = z.array(
   z.object({
     id: z.uuid(),
+    complaintId: z.uuid().nullable().optional(),
     customerName: z.string().nullable(),
     orderNumber: z.string(),
     amount: integer,
@@ -37,6 +38,7 @@ export const approvalsSchema = z.array(
 export const activitySchema = z.array(
   z.object({
     id: z.string(),
+    complaintId: z.uuid().nullable().optional(),
     kind: z.enum(['refunded', 'waiting', 'escalated', 'no_refund', 'other']),
     message: z.string(),
     time: z.iso.datetime(),
@@ -60,3 +62,88 @@ export type User = z.infer<typeof userSchema>;
 export type Summary = z.infer<typeof summarySchema>;
 export type Approval = z.infer<typeof approvalsSchema>[number];
 export type Activity = z.infer<typeof activitySchema>[number];
+
+export const inboxStatuses = [
+  'all',
+  'waiting',
+  'human',
+  'refunded',
+  'already',
+  'other',
+] as const;
+export const inboxSchema = z.object({
+  items: z.array(
+    z.object({
+      id: z.uuid(),
+      customerName: z.string().nullable(),
+      orderNumber: z.string().nullable(),
+      preview: z.string(),
+      status: z.enum(inboxStatuses),
+      amount: integer.nullable(),
+      createdAt: z.iso.datetime(),
+    }),
+  ),
+  counts: z.object({
+    all: integer,
+    waiting: integer,
+    human: integer,
+    refunded: integer,
+    already: integer,
+    other: integer,
+  }),
+  nextCursor: z.string().nullable(),
+});
+export const complaintDetailSchema = z.object({
+  complaint: z.object({
+    id: z.uuid(),
+    body: z.string(),
+    createdAt: z.iso.datetime(),
+    orderNumber: z.string().nullable(),
+  }),
+  customer: z.object({ name: z.string().nullable(), email: z.string() }),
+  order: z
+    .object({
+      number: z.string(),
+      paid: integer,
+      refunded: integer,
+      refundedBefore: integer,
+      left: integer,
+    })
+    .nullable(),
+  refund: z
+    .object({
+      id: z.uuid(),
+      amount: integer,
+      status: refundResultSchema.shape.status,
+      approvedBy: z.string().nullable(),
+      approvedAt: z.iso.datetime().nullable(),
+      reason: z.string(),
+    })
+    .nullable(),
+  latestRun: z
+    .object({
+      id: z.uuid(),
+      model: z.string().nullable(),
+      outcome: z.string().nullable(),
+      reply: z.string().nullable(),
+      facts: z.record(z.string(), z.unknown()).nullable(),
+      inputTokens: integer,
+      outputTokens: integer,
+      latencyMs: integer,
+      createdAt: z.iso.datetime(),
+    })
+    .nullable(),
+  steps: z.array(
+    z.object({
+      n: integer,
+      by: z.enum(['agent', 'code']),
+      text: z.string(),
+      raw: z.object({
+        tool: z.string(),
+        args: z.unknown(),
+        result: z.unknown(),
+      }),
+    }),
+  ),
+});
+export type Inbox = z.infer<typeof inboxSchema>;

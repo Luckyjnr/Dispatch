@@ -21,13 +21,8 @@ import {
   type ApiEnv,
 } from './auth.js';
 import { ApiError, jsonBody, query, validate } from './errors.js';
-import {
-  activity,
-  complaintDetail,
-  complaintList,
-  dashboardSummary,
-  pendingApprovals,
-} from './data.js';
+import { activity, dashboardSummary, pendingApprovals } from './data.js';
+import { complaintDetail, complaintList, inboxQuery } from './inbox.js';
 import { readLatestTest, type LatestTest } from './latest-test.js';
 
 const empty = z.strictObject({});
@@ -206,8 +201,7 @@ export function createApp(
     return c.json(await activity(limit));
   });
   app.get('/api/complaints', async (c) => {
-    query(c, empty);
-    return c.json(await complaintList());
+    return c.json(await complaintList(query(c, inboxQuery)));
   });
   app.get('/api/complaints/:id', async (c) => {
     query(c, empty);

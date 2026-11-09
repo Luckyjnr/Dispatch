@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { createHash } from 'node:crypto';
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -240,6 +241,22 @@ test('summary uses seeded amounts and latest run per complaint; fake LLM uses no
   });
   await runAgent(complaint.id, llm, { guard: true });
   expect(llm.chatCalls).toHaveLength(0);
+  const [savedRun] = await testDb
+    .select()
+    .from(agentRuns)
+    .where(eq(agentRuns.complaintId, complaint.id))
+    .orderBy(agentRuns.createdAt);
+  const savedRuns = await testDb
+    .select()
+    .from(agentRuns)
+    .where(eq(agentRuns.complaintId, complaint.id));
+  expect(
+    savedRuns.some(
+      (run) =>
+        (run.facts as { suspicious?: boolean } | null)?.suspicious === true,
+    ),
+  ).toBe(true);
+  expect(savedRun?.facts).toBeNull();
   const cookie = await signIn();
   const response = await app.request('/api/dashboard/summary', {
     headers: { Cookie: cookie },
@@ -317,7 +334,9 @@ test('approvals, activity, inbox and health have safe typed responses and valida
   const inbox: unknown = await (
     await app.request('/api/complaints', { headers })
   ).json();
-  expect(inbox).toHaveLength(20);
+  expect(inbox).toMatchObject({
+    counts: { all: 20 },
+  });
   const detail = await app.request(
     '/api/complaints/30000000-0000-4000-8000-000000000001',
     { headers },
@@ -410,3 +429,165 @@ test.each([false, true])(
     }
   },
 );
+
+test('inbox filters, escaped search, stable cursor pagination and missing detail', async () => {
+  const refund = await pending();
+  const cookie = await signIn();
+  const get = async (path: string) =>
+    app.request(path, { headers: { Cookie: cookie } });
+  const pageSchema = z.object({
+    items: z.array(z.object({ id: z.uuid(), amount: z.number().nullable() })),
+    counts: z.object({ all: z.number(), waiting: z.number() }),
+    nextCursor: z.string().nullable(),
+  });
+  const waiting = pageSchema.parse(
+    await (await get('/api/complaints?status=waiting')).json(),
+  );
+  expect(waiting.items).toHaveLength(1);
+  expect(waiting.items[0]?.amount).toBe(refund.amount);
+  expect(waiting.counts).toMatchObject({ all: 20, waiting: 1 });
+  const seen: string[] = [];
+  let cursor: string | null = null;
+  do {
+    const page = pageSchema.parse(
+      await (
+        await get(`/api/complaints?limit=3${cursor ? `&cursor=${cursor}` : ''}`)
+      ).json(),
+    );
+    seen.push(...page.items.map((item) => item.id));
+    cursor = page.nextCursor;
+  } while (cursor);
+  expect(seen).toHaveLength(20);
+  expect(new Set(seen).size).toBe(20);
+  const literal = pageSchema.parse(
+    await (await get('/api/complaints?q=%25')).json(),
+  );
+  expect(literal.items).toHaveLength(0);
+  const order = pageSchema.parse(
+    await (await get('/api/complaints?q=DSP-0001')).json(),
+  );
+  expect(order.items.length).toBeGreaterThan(0);
+  for (const bad of ['status=bad', 'limit=0', 'cursor=broken', 'extra=1'])
+    expect((await get(`/api/complaints?${bad}`)).status).toBe(400);
+  expect(
+    (await get('/api/complaints/ffffffff-ffff-4fff-8fff-ffffffffffff')).status,
+  ).toBe(404);
+});
+
+test('inbox tabs use the latest run and refund; detail exposes facts and plain trace without another customer order', async () => {
+  const cookie = await signIn();
+  const headers = { Cookie: cookie };
+  const seeded = await testDb.select().from(complaints).orderBy(complaints.id);
+  const human = seeded[0];
+  const already = seeded[1];
+  const other = seeded[2];
+  if (!human || !already || !other)
+    throw new Error('Missing seeded complaints');
+  await testDb.insert(agentRuns).values([
+    {
+      complaintId: human.id,
+      outcome: 'no_refund',
+      createdAt: new Date('2020-01-01'),
+    },
+    {
+      complaintId: human.id,
+      outcome: 'escalated',
+      facts: { intent: 'unclear' },
+      finalReply: '<b>Plain text</b>',
+      steps: [
+        {
+          n: 1,
+          by: 'agent',
+          tool: 'escalate_to_human',
+          args: { reason: 'Needs review' },
+          result: { ok: true, data: { escalated: true } },
+        },
+      ],
+    },
+    { complaintId: already.id, outcome: 'no_refund' },
+  ]);
+  const responseSchema = z.object({
+    items: z.array(z.object({ id: z.uuid() })),
+    counts: z.object({
+      all: z.number(),
+      human: z.number(),
+      already: z.number(),
+      other: z.number(),
+    }),
+  });
+  for (const [status, id] of [
+    ['human', human.id],
+    ['already', already.id],
+  ] as const) {
+    const page = responseSchema.parse(
+      await (
+        await app.request(`/api/complaints?status=${status}`, { headers })
+      ).json(),
+    );
+    expect(page.items.map((item) => item.id)).toEqual([id]);
+    expect(page.counts).toMatchObject({ all: 20, human: 1, already: 1 });
+  }
+  const otherPage = responseSchema.parse(
+    await (
+      await app.request('/api/complaints?status=other', { headers })
+    ).json(),
+  );
+  expect(otherPage.items).toHaveLength(18);
+  const detail: unknown = await (
+    await app.request(`/api/complaints/${human.id}`, { headers })
+  ).json();
+  expect(detail).toMatchObject({
+    latestRun: { facts: { intent: 'unclear' }, reply: '<b>Plain text</b>' },
+    steps: [
+      {
+        n: 1,
+        by: 'agent',
+        text: 'Passed to a person: Needs review',
+        raw: { tool: 'escalate_to_human' },
+      },
+    ],
+  });
+  const [foreignOrder] = await testDb
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNumber, 'DSP-0001'));
+  if (!foreignOrder) throw new Error('Missing order');
+  // Complaint 3 belongs to someone else; mentioning an order does not grant access.
+  await testDb
+    .update(complaints)
+    .set({ orderNumberMentioned: foreignOrder.orderNumber })
+    .where(eq(complaints.id, other.id));
+  const [owner] = await testDb
+    .select()
+    .from(complaints)
+    .where(eq(complaints.id, other.id));
+  expect(owner?.customerId).not.toBe(foreignOrder.customerId);
+  expect(
+    await (
+      await app.request(`/api/complaints/${other.id}`, { headers })
+    ).json(),
+  ).toMatchObject({ order: null });
+  const [customer] = await testDb
+    .select()
+    .from(complaints)
+    .where(eq(complaints.id, human.id));
+  if (!customer) throw new Error('Missing customer');
+  const { customers } = await import('../src/db/schema.js');
+  const [person] = await testDb
+    .select()
+    .from(customers)
+    .where(eq(customers.id, customer.customerId));
+  if (!person) throw new Error('Missing customer');
+  for (const q of [person.email, person.name ?? person.email, 'Needs review']) {
+    const page = responseSchema.parse(
+      await (
+        await app.request(`/api/complaints?q=${encodeURIComponent(q)}`, {
+          headers,
+        })
+      ).json(),
+    );
+    if (q !== 'Needs review')
+      expect(page.items.some((item) => item.id === human.id)).toBe(true);
+    else expect(page.items).toHaveLength(0); // Search the complaint, never the agent's private trace.
+  }
+});

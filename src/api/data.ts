@@ -19,6 +19,7 @@ import {
   orders,
   refunds,
 } from '../db/schema.js';
+import { money } from './money.js';
 import { ApiError } from './errors.js';
 
 function integer(value: string | number | null | undefined) {
@@ -80,6 +81,7 @@ export async function pendingApprovals() {
   const rows = await db
     .select({
       id: refunds.id,
+      complaintId: refunds.complaintId,
       customerName: customers.name,
       orderNumber: orders.orderNumber,
       amount: refunds.amount,
@@ -111,6 +113,9 @@ export async function activity(limit: number) {
       time: auditLog.createdAt,
       name: customers.name,
       amount: refunds.amount,
+      complaintId: sql<
+        string | null
+      >`coalesce(${refunds.complaintId}, ${complaints.id})`,
     })
     .from(auditLog)
     .leftJoin(
@@ -138,7 +143,7 @@ export async function activity(limit: number) {
     const parsed = eventData.safeParse(row.data);
     const data = parsed.success ? parsed.data : {};
     const name = row.name ?? 'a customer';
-    const amount = `$${((row.amount ?? data.amount ?? 0) / 100).toFixed(2)}`;
+    const amount = money(row.amount ?? data.amount ?? 0);
     let kind: 'refunded' | 'waiting' | 'escalated' | 'no_refund' | 'other' =
       'other';
     let message = 'Recorded an account activity.';
@@ -163,44 +168,12 @@ export async function activity(limit: number) {
       kind = 'no_refund';
       message = `Closed ${name}'s complaint without a new refund.`;
     }
-    return { id: row.id.toString(), kind, message, time: row.time };
+    return {
+      id: row.id.toString(),
+      complaintId: row.complaintId,
+      kind,
+      message,
+      time: row.time,
+    };
   });
-}
-
-export async function complaintList() {
-  return db
-    .select({
-      id: complaints.id,
-      customerName: customers.name,
-      orderNumber: complaints.orderNumberMentioned,
-      body: complaints.body,
-      status: complaints.status,
-      createdAt: complaints.createdAt,
-    })
-    .from(complaints)
-    .innerJoin(customers, eq(customers.id, complaints.customerId))
-    .orderBy(desc(complaints.createdAt), complaints.id);
-}
-export async function complaintDetail(id: string) {
-  const [complaint] = await db
-    .select({
-      id: complaints.id,
-      customerName: customers.name,
-      orderNumber: complaints.orderNumberMentioned,
-      body: complaints.body,
-      status: complaints.status,
-      createdAt: complaints.createdAt,
-    })
-    .from(complaints)
-    .innerJoin(customers, eq(customers.id, complaints.customerId))
-    .where(eq(complaints.id, id));
-  if (!complaint)
-    throw new ApiError(404, 'NOT_FOUND', 'The complaint was not found.');
-  const [latestRun] = await db
-    .select()
-    .from(agentRuns)
-    .where(eq(agentRuns.complaintId, id))
-    .orderBy(desc(agentRuns.createdAt), desc(agentRuns.id))
-    .limit(1);
-  return { ...complaint, latestRun: latestRun ?? null };
 }

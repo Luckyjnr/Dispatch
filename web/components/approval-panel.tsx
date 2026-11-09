@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { postJson } from '../lib/client-api';
@@ -15,9 +16,11 @@ type Decision = {
 export function ApprovalPanel({
   approvals,
   role,
+  hideWhenEmpty = false,
 }: {
   approvals: Approval[];
   role: User['role'];
+  hideWhenEmpty?: boolean;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState<{
@@ -78,6 +81,7 @@ export function ApprovalPanel({
     setPending(null);
     router.refresh();
   }
+  if (hideWhenEmpty && rows.length === 0) return null;
   return (
     <section
       className="panel approvals-panel up delay-3"
@@ -111,7 +115,13 @@ export function ApprovalPanel({
               </span>
               <div className="approval-info">
                 <h3>
-                  {row.customerName ?? 'Customer'}{' '}
+                  {row.complaintId ? (
+                    <Link href={`/inbox/${row.complaintId}`}>
+                      {row.customerName ?? 'Customer'}
+                    </Link>
+                  ) : (
+                    (row.customerName ?? 'Customer')
+                  )}{' '}
                   <span>· {row.orderNumber}</span>
                 </h3>
                 <p>{row.reason}</p>
