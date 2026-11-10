@@ -44,7 +44,8 @@
     "refunds:payout": "tsx src/scripts/refunds-payout.ts",
     "emails:send": "tsx src/scripts/emails-send.ts",
     "slack:send": "tsx src/scripts/slack-send.ts",
-    "slack:requeue-skipped": "tsx src/scripts/slack-requeue-skipped.ts"
+    "slack:requeue-skipped": "tsx src/scripts/slack-requeue-skipped.ts",
+    "slack:backfill": "tsx src/scripts/slack-backfill.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

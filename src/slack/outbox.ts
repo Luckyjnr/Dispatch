@@ -22,11 +22,13 @@ export async function enqueueSlack(
     refundId: string;
     payload: SlackMessage;
   },
-): Promise<void> {
-  await tx
+): Promise<number> {
+  const rows = await tx
     .insert(slackNotifications)
     .values(input)
-    .onConflictDoNothing({ target: slackNotifications.dedupeKey });
+    .onConflictDoNothing({ target: slackNotifications.dedupeKey })
+    .returning({ id: slackNotifications.id });
+  return rows.length;
 }
 export async function currentRefundMessage(
   reader: Pick<typeof db, 'select'>,
@@ -63,8 +65,8 @@ export async function enqueueRefundSlack(
   tx: Transaction,
   refundId: string,
   kind: SlackKind,
-): Promise<void> {
-  await enqueueSlack(tx, {
+): Promise<number> {
+  return enqueueSlack(tx, {
     refundId,
     kind,
     dedupeKey: `${kind.replaceAll('_', '-')}:${refundId}`,

@@ -17,6 +17,7 @@ import {
 } from '../src/refunds/service.js';
 import * as outbox from '../src/slack/outbox.js';
 import { refundMessage, slackText } from '../src/slack/messages.js';
+import { backfillSlackApprovals } from '../src/slack/backfill.js';
 import { requeueSkippedSlack } from '../src/slack/requeue.js';
 import { sendPendingSlack, retryAfterMs } from '../src/slack/sender.js';
 import { logger } from '../src/lib/logger.js';
@@ -457,3 +458,28 @@ test.each([
     expect(http.messages).toHaveLength(1);
   },
 );
+
+test('backfill queues two already-waiting refunds once and ignores straight approvals', async () => {
+  const first = await requestRefund(await fixture());
+  const second = await requestRefund(await fixture());
+  await requestRefund(await fixture(1000));
+  // Simulate refunds created before the notification producer existed.
+  await testDb.delete(slackNotifications);
+  expect(await backfillSlackApprovals()).toBe(2);
+  const rows = await testDb
+    .select()
+    .from(slackNotifications)
+    .orderBy(slackNotifications.refundId);
+  expect(rows).toHaveLength(2);
+  expect(rows.map((row) => row.dedupeKey).sort()).toEqual(
+    [`approval-needed:${first.id}`, `approval-needed:${second.id}`].sort(),
+  );
+  expect(rows.every((row) => row.kind === 'approval_needed')).toBe(true);
+  expect(await backfillSlackApprovals()).toBe(0);
+  expect(
+    await testDb
+      .select()
+      .from(slackNotifications)
+      .orderBy(slackNotifications.refundId),
+  ).toEqual(rows);
+});
