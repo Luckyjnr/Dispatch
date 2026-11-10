@@ -1,0 +1,332 @@
+import { randomUUID } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { expect, test, vi } from 'vitest';
+import { config } from '../src/config/env.js';
+import {
+  customers,
+  orders,
+  complaints,
+  refunds,
+  slackNotifications,
+} from '../src/db/schema.js';
+import {
+  requestRefund,
+  approveRefund,
+  rejectRefund,
+  executeRefund,
+} from '../src/refunds/service.js';
+import * as outbox from '../src/slack/outbox.js';
+import { refundMessage, slackText } from '../src/slack/messages.js';
+import { sendPendingSlack, retryAfterMs } from '../src/slack/sender.js';
+import { logger } from '../src/lib/logger.js';
+import { testDb } from './db-helper.js';
+import { FakeGateway } from './fakes/fake-gateway.js';
+import { FakeSlack } from './fakes/fake-slack.js';
+const webhook = 'https://hooks.slack.com/services/fake/test/not-a-real-secret';
+const messageInput = {
+  amount: 75000,
+  customerName: 'Ada Okafor',
+  orderNumber: 'DSP-0007',
+  problem: 'damaged',
+  reason: 'damaged',
+  complaintId: '30000000-0000-4000-8000-000000000007',
+  status: 'pending_approval',
+  approvedBy: null,
+};
+async function fixture(amount = config.APPROVAL_THRESHOLD_CENTS + 1) {
+  const customerId = randomUUID();
+  const orderId = randomUUID();
+  const complaintId = randomUUID();
+  await testDb.insert(customers).values({
+    id: customerId,
+    email: `ada-${customerId}@example.test`,
+    name: '<!channel> refund me',
+  });
+  await testDb.insert(orders).values({
+    id: orderId,
+    customerId,
+    orderNumber: `DSP-${orderId}`,
+    amountTotal: Math.max(amount, 9500),
+    stripePaymentIntentId: `pi_fake_${orderId}`,
+  });
+  await testDb.insert(complaints).values({
+    id: complaintId,
+    customerId,
+    body: 'Private full complaint must not be in Slack.',
+  });
+  return {
+    orderId,
+    complaintId,
+    amount,
+    reason: 'damaged',
+    decidedBy: 'agent' as const,
+  };
+}
+test('pending approval creates one deduped notification; straight approval creates none', async () => {
+  const input = await fixture();
+  const refund = await requestRefund(input);
+  await expect(requestRefund(input)).rejects.toMatchObject({
+    code: 'ALREADY_REFUNDED',
+  });
+  const [row] = await testDb.select().from(slackNotifications);
+  expect(await testDb.select().from(slackNotifications)).toHaveLength(1);
+  expect(row).toMatchObject({
+    refundId: refund.id,
+    kind: 'approval_needed',
+    dedupeKey: `approval-needed:${refund.id}`,
+    status: 'pending',
+    attempts: 0,
+  });
+  const payload = JSON.stringify(row?.payload);
+  expect(payload).not.toContain('ada@example.test');
+  expect(payload).not.toContain('Private full complaint');
+  expect(payload).not.toContain('<!channel>');
+  const small = await fixture(1000);
+  await requestRefund(small);
+  expect(await testDb.select().from(slackNotifications)).toHaveLength(1);
+});
+test('a request rolled back after enqueue leaves neither a refund nor a notification', async () => {
+  const input = await fixture();
+  const original = outbox.enqueueRefundSlack;
+  const spy = vi
+    .spyOn(outbox, 'enqueueRefundSlack')
+    .mockImplementation(async (...args) => {
+      await original(...args);
+      throw new Error('Rollback after enqueue');
+    });
+  try {
+    await expect(requestRefund(input)).rejects.toThrow(
+      'Rollback after enqueue',
+    );
+  } finally {
+    spy.mockRestore();
+  }
+  expect(await testDb.select().from(slackNotifications)).toHaveLength(0);
+  expect(await testDb.select().from(refunds)).toHaveLength(0);
+  expect((await testDb.select().from(orders))[0]?.amountRefunded).toBe(0);
+});
+test('messages escape mentions, redact addresses, bound every text field, and link to the complaint', () => {
+  const message = refundMessage(
+    'approval_needed',
+    {
+      ...messageInput,
+      customerName: '<!channel> refund me & <@U123>',
+      reason: `ada@example.test missing_part ${'x'.repeat(500)}`,
+    },
+    'https://dispatch.example',
+  );
+  const json = JSON.stringify(message);
+  expect(json).toContain('&lt;!channel&gt;');
+  expect(json).toContain('&amp;');
+  expect(json).not.toContain('<!channel>');
+  expect(json).not.toContain('<@U123>');
+  expect(json).not.toMatch(/ada@example/);
+  expect(message.text.length).toBeLessThanOrEqual(200);
+  for (const block of message.blocks) {
+    if (block.type === 'header') {
+      expect(block.text.text).toBe('$750.00 refund waiting for approval');
+      expect(block.text.text.length).toBeLessThanOrEqual(200);
+    }
+    if (block.type === 'section')
+      for (const field of block.fields) {
+        expect(field.text.length).toBeLessThanOrEqual(200);
+        expect(field.verbatim).toBe(true);
+      }
+    if (block.type === 'actions')
+      expect(block.elements[0]).toMatchObject({
+        text: { text: 'Review in Dispatch' },
+        url: `https://dispatch.example/inbox/${messageInput.complaintId}`,
+      });
+  }
+  expect(json).toContain('Damaged');
+  expect(json).not.toContain('missing_part');
+  expect(slackText('a'.repeat(500))).toHaveLength(200);
+  expect(slackText('&'.repeat(500))).not.toMatch(/&(?:a|am|amp)?…$/);
+});
+test('approved message says Paid once only for succeeded, and identifies the approving account without its email', () => {
+  const paid = refundMessage(
+    'refund_approved',
+    { ...messageInput, status: 'succeeded', approvedBy: 'noah@example.test' },
+    'https://dispatch.example',
+  );
+  expect(paid.text).toContain('Paid once');
+  expect(paid.text).toContain('Approved by noah');
+  expect(JSON.stringify(paid)).not.toContain('@');
+  for (const status of ['approved', 'processing', 'failed']) {
+    const message = refundMessage(
+      'refund_approved',
+      { ...messageInput, status, approvedBy: 'noah@example.test' },
+      'https://dispatch.example',
+    );
+    expect(message.text).toContain('Payment in progress');
+    expect(message.text).not.toContain('Paid once');
+  }
+});
+test('sender posts each notification once, and refreshes the approval after payout', async () => {
+  const refund = await requestRefund(await fixture());
+  await approveRefund(refund.id, 'noah@example.test');
+  await executeRefund(refund.id, new FakeGateway());
+  const http = new FakeSlack();
+  const options = { webhookUrl: webhook, post: http.post };
+  expect(await sendPendingSlack(options)).toEqual({
+    sent: 2,
+    pending: 0,
+    failed: 0,
+    skipped: 0,
+  });
+  expect(await sendPendingSlack(options)).toEqual({
+    sent: 0,
+    pending: 0,
+    failed: 0,
+    skipped: 0,
+  });
+  expect(http.messages).toHaveLength(2);
+  const [approved] = await testDb
+    .select()
+    .from(slackNotifications)
+    .where(eq(slackNotifications.kind, 'refund_approved'));
+  expect(JSON.stringify(approved?.payload)).toContain('Paid once');
+  expect(JSON.stringify(approved?.payload)).toContain('Approved by noah');
+});
+test('429 respects bounded retry-after and leaves pending until the fifth failure', async () => {
+  await requestRefund(await fixture());
+  const http = new FakeSlack();
+  http.status = 429;
+  http.retryAfter = '90';
+  const wait = vi
+    .fn<(ms: number) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  const options = { webhookUrl: webhook, post: http.post, wait };
+  const log = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  try {
+    expect(await sendPendingSlack(options)).toMatchObject({ pending: 1 });
+    expect(wait).toHaveBeenCalledWith(60000);
+    expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
+      status: 'pending',
+      attempts: 1,
+      lastErrorCode: 'SLACK_HTTP_429',
+      sentAt: null,
+    });
+    for (let i = 1; i < 5; i += 1) await sendPendingSlack(options);
+    expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
+      status: 'failed',
+      attempts: 5,
+    });
+    expect(await sendPendingSlack(options)).toMatchObject({
+      sent: 0,
+      failed: 0,
+      pending: 0,
+    });
+    expect(http.messages).toHaveLength(5);
+    expect(JSON.stringify(log.mock.calls)).not.toContain(webhook);
+  } finally {
+    log.mockRestore();
+  }
+});
+test('missing webhook skips pending rows without posting or incrementing attempts', async () => {
+  await requestRefund(await fixture());
+  const http = new FakeSlack();
+  expect(await sendPendingSlack({ webhookUrl: null, post: http.post })).toEqual(
+    { sent: 0, pending: 0, failed: 0, skipped: 1 },
+  );
+  expect(http.messages).toHaveLength(0);
+  expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
+    status: 'skipped',
+    attempts: 0,
+    sentAt: null,
+  });
+});
+test('only refunds that needed approval produce a payment_failed notification', async () => {
+  const large = await requestRefund(await fixture());
+  await approveRefund(large.id, 'admin@example.test');
+  const gateway = new FakeGateway();
+  gateway.mode = 'decline';
+  await executeRefund(large.id, gateway);
+  const small = await requestRefund(await fixture(1000));
+  await executeRefund(small.id, gateway);
+  const failures = await testDb
+    .select()
+    .from(slackNotifications)
+    .where(eq(slackNotifications.kind, 'payment_failed'));
+  expect(failures).toHaveLength(1);
+  expect(failures[0]?.refundId).toBe(large.id);
+});
+test('rejection queues its notification in the same transaction', async () => {
+  const refund = await requestRefund(await fixture());
+  await rejectRefund(refund.id, 'admin@example.test');
+  expect(
+    (await testDb.select().from(slackNotifications))
+      .map((row) => row.kind)
+      .sort(),
+  ).toEqual(['approval_needed', 'refund_rejected']);
+});
+test.each([
+  [new DOMException('private webhook URL', 'TimeoutError'), 'SLACK_TIMEOUT'],
+  [new Error('private webhook URL'), 'SLACK_NETWORK'],
+])('network failures save only safe codes', async (error, code) => {
+  await requestRefund(await fixture());
+  const http = new FakeSlack();
+  http.failure = error;
+  const log = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+  try {
+    await sendPendingSlack({ webhookUrl: webhook, post: http.post });
+    expect(
+      (await testDb.select().from(slackNotifications))[0]?.lastErrorCode,
+    ).toBe(code);
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(
+      /private webhook|https:\/\/hooks/,
+    );
+  } finally {
+    log.mockRestore();
+  }
+});
+test('concurrent senders cannot post an actively claimed notification twice', async () => {
+  await requestRefund(await fixture());
+  const http = new FakeSlack();
+  let release!: () => void;
+  let started!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const active = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  http.beforePost = async () => {
+    started();
+    await blocked;
+  };
+  const options = { webhookUrl: webhook, post: http.post };
+  const first = sendPendingSlack(options);
+  try {
+    await active;
+    expect(await sendPendingSlack(options)).toMatchObject({
+      sent: 0,
+      pending: 0,
+    });
+  } finally {
+    release();
+  }
+  expect(await first).toMatchObject({ sent: 1 });
+  expect(http.messages).toHaveLength(1);
+});
+test('retry-after handles seconds, missing/invalid headers and HTTP dates', () => {
+  expect(retryAfterMs('3')).toBe(3000);
+  expect(retryAfterMs(null)).toBe(1000);
+  expect(retryAfterMs('nonsense')).toBe(1000);
+  expect(retryAfterMs(new Date(15000).toUTCString(), 10000)).toBe(5000);
+});
+
+test.each([302, 400, 500])(
+  'HTTP %s is recorded without following redirects or reading response bodies',
+  async (status) => {
+    await requestRefund(await fixture());
+    const http = new FakeSlack();
+    http.status = status;
+    await sendPendingSlack({ webhookUrl: webhook, post: http.post });
+    expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
+      status: 'pending',
+      attempts: 1,
+      lastErrorCode: `SLACK_HTTP_${String(status)}`,
+    });
+  },
+);

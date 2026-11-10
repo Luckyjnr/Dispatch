@@ -1,0 +1,73 @@
+import { eq, sql } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import {
+  agentRuns,
+  customers,
+  orders,
+  refunds,
+  slackNotifications,
+} from '../db/schema.js';
+import { config } from '../config/env.js';
+import {
+  refundMessage,
+  type SlackKind,
+  type SlackMessage,
+} from './messages.js';
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export async function enqueueSlack(
+  tx: Transaction,
+  input: {
+    dedupeKey: string;
+    kind: SlackKind;
+    refundId: string;
+    payload: SlackMessage;
+  },
+): Promise<void> {
+  await tx
+    .insert(slackNotifications)
+    .values(input)
+    .onConflictDoNothing({ target: slackNotifications.dedupeKey });
+}
+export async function currentRefundMessage(
+  reader: Pick<typeof db, 'select'>,
+  refundId: string,
+  kind: SlackKind,
+): Promise<SlackMessage> {
+  const [row] = await reader
+    .select({
+      refund: refunds,
+      customerName: customers.name,
+      orderNumber: orders.orderNumber,
+      issue: sql<
+        string | null
+      >`(select ${agentRuns.facts}->>'issue' from ${agentRuns} where ${agentRuns.complaintId} = ${refunds.complaintId} order by ${agentRuns.createdAt} desc, ${agentRuns.id} desc limit 1)`,
+    })
+    .from(refunds)
+    .innerJoin(orders, eq(orders.id, refunds.orderId))
+    .innerJoin(customers, eq(customers.id, orders.customerId))
+    .where(eq(refunds.id, refundId));
+  if (!row)
+    throw new Error('The refund for the Slack notification was not found.');
+  return refundMessage(
+    kind,
+    {
+      ...row.refund,
+      customerName: row.customerName,
+      orderNumber: row.orderNumber,
+      problem: row.issue ?? row.refund.reason,
+    },
+    config.WEB_ORIGIN,
+  );
+}
+export async function enqueueRefundSlack(
+  tx: Transaction,
+  refundId: string,
+  kind: SlackKind,
+): Promise<void> {
+  await enqueueSlack(tx, {
+    refundId,
+    kind,
+    dedupeKey: `${kind.replaceAll('_', '-')}:${refundId}`,
+    payload: await currentRefundMessage(tx, refundId, kind),
+  });
+}

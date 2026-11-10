@@ -5,6 +5,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { z } from 'zod';
 import { config } from '../config/env.js';
 import { sendPendingEmails, type EmailTransport } from '../email/sender.js';
+import { sendPendingSlack, type SlackSenderOptions } from '../slack/sender.js';
 import { logger } from '../lib/logger.js';
 import type { RefundGateway } from '../refunds/gateway.js';
 import { RefundError } from '../refunds/errors.js';
@@ -37,6 +38,7 @@ export function createApp(
   options: {
     gateway?: RefundGateway;
     emailTransport?: EmailTransport;
+    slack?: SlackSenderOptions;
     latestTest?: () => Promise<LatestTest>;
   } = {},
 ) {
@@ -53,6 +55,21 @@ export function createApp(
           },
         },
         'Pending customer emails could not be sent',
+      );
+    }
+  }
+  async function flushSlack() {
+    try {
+      await sendPendingSlack(options.slack);
+    } catch (error) {
+      logger.error(
+        {
+          err: {
+            errorClass:
+              error instanceof Error ? error.constructor.name : 'UnknownError',
+          },
+        },
+        'Pending Slack notifications could not be sent',
       );
     }
   }
@@ -200,6 +217,7 @@ export function createApp(
     if (!refund)
       throw new ApiError(404, 'NOT_FOUND', 'The refund was not found.');
     await flushEmails();
+    await flushSlack();
     return c.json({ status: refund.status });
   });
   app.post('/api/refunds/:id/reject', requireAdmin, async (c) => {
@@ -208,6 +226,7 @@ export function createApp(
     await jsonBody(c, empty);
     const refund = await rejectRefund(id, c.get('user').email);
     await flushEmails();
+    await flushSlack();
     return c.json({ status: refund.status });
   });
   app.get('/api/activity', async (c) => {

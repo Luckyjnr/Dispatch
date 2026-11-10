@@ -212,7 +212,7 @@ export async function seedDatabase(): Promise<void> {
     // Explicit table list avoids clearing migration history or unrelated tables.
     // TRUNCATE and inserts roll back together if any seed operation fails.
     await tx.execute(
-      sql`TRUNCATE TABLE emails, sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
+      sql`TRUNCATE TABLE slack_notifications, emails, sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
     );
     await tx.insert(users).values([
       { email: config.ADMIN_EMAIL, passwordHash: adminHash, role: 'admin' },

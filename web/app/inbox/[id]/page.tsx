@@ -139,6 +139,27 @@ export default async function ComplaintPage({
             <RefundCard refund={refund} role={user.role} />
             <EmailList emails={data.emails} />
             <section className="panel detail-card">
+              <h2>Slack</h2>
+              {data.slack.notification?.status === 'sent' &&
+              data.slack.notification.sentAt ? (
+                <p>
+                  Posted to Slack at{' '}
+                  <LocalTime value={data.slack.notification.sentAt} />
+                </p>
+              ) : !data.slack.configured ||
+                data.slack.notification?.status === 'skipped' ? (
+                <p>Slack not set up</p>
+              ) : data.slack.notification?.status === 'failed' ? (
+                <p>
+                  Couldn&apos;t post to Slack. The retry limit has been reached.
+                </p>
+              ) : data.slack.notification ? (
+                <p>Waiting to post</p>
+              ) : (
+                <p>No Slack notification</p>
+              )}
+            </section>
+            <section className="panel detail-card">
               <h2>Agent run</h2>
               {latestRun ? (
                 <dl className="run-details">

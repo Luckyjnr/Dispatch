@@ -16,6 +16,7 @@ import {
   isLlmRunError,
 } from './demo-options.js';
 import { sendPendingEmails } from '../email/sender.js';
+import { sendPendingSlack } from '../slack/sender.js';
 import { logger } from '../lib/logger.js';
 
 let completed = 0;
@@ -48,6 +49,8 @@ try {
   }
   const delivery = await sendPendingEmails({ limit: 100 });
   logger.info(delivery, 'Demo customer email delivery completed');
+  const slack = await sendPendingSlack({ limit: 100 });
+  logger.info(slack, 'Demo Slack notification delivery completed');
 } catch (error) {
   if (error instanceof DemoOptionsError) {
     logger.error({ err: { message: error.message } }, 'Invalid demo options');

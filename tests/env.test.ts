@@ -49,3 +49,26 @@ test('administrator password must have at least twelve characters without printi
   expect(error.message).toContain('ADMIN_PASSWORD');
   expect(error.message).not.toContain('short-value');
 });
+
+test('Slack URL validation reports the field name without revealing the supplied URL', async () => {
+  vi.resetModules();
+  const url = 'https://example.test/private-slack-secret';
+  vi.stubEnv('SLACK_WEBHOOK_URL', url);
+  const error: unknown = await import('../src/config/env.js').catch(
+    (err: unknown) => err,
+  );
+  expect(error).toBeInstanceOf(Error);
+  if (!(error instanceof Error))
+    throw new Error('Expected invalid Slack configuration');
+  expect(error.message).toContain('SLACK_WEBHOOK_URL');
+  expect(error.message).not.toContain(url);
+});
+test('Slack accepts an incoming webhook placeholder', async () => {
+  vi.resetModules();
+  vi.stubEnv(
+    'SLACK_WEBHOOK_URL',
+    'https://hooks.slack.com/services/fake/test/not-real',
+  );
+  const { config } = await import('../src/config/env.js');
+  expect(config.SLACK_WEBHOOK_URL).toBeDefined();
+});

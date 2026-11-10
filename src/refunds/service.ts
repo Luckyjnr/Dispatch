@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { db } from '../db/client.js';
-import { auditLog, orders, refunds } from '../db/schema.js';
+import { auditLog, orders, refunds, slackNotifications } from '../db/schema.js';
 import { enqueueRefundEmail } from '../email/outbox.js';
+import { enqueueRefundSlack } from '../slack/outbox.js';
 import { logger } from '../lib/logger.js';
 import { RefundDeclinedError, type RefundGateway } from './gateway.js';
 import { RefundError } from './errors.js';
@@ -103,6 +104,8 @@ export async function requestRefund(input: {
           reason: input.reason,
         },
       });
+      if (refund.status === 'pending_approval')
+        await enqueueRefundSlack(tx, refund.id, 'approval_needed');
       return refund;
     });
   } catch (err) {
@@ -190,6 +193,24 @@ async function transitionRefund(
       data: { status: change.to, amount: refund.amount, ...change.data },
     });
     await enqueueRefundEmail(tx, updated);
+    if (change.to === 'approved')
+      await enqueueRefundSlack(tx, updated.id, 'refund_approved');
+    if (change.to === 'rejected')
+      await enqueueRefundSlack(tx, updated.id, 'refund_rejected');
+    if (change.to === 'failed') {
+      const [neededApproval] = await tx
+        .select({ id: slackNotifications.id })
+        .from(slackNotifications)
+        .where(
+          and(
+            eq(slackNotifications.refundId, updated.id),
+            eq(slackNotifications.kind, 'approval_needed'),
+          ),
+        )
+        .limit(1);
+      if (updated.approvedAt !== null || neededApproval)
+        await enqueueRefundSlack(tx, updated.id, 'payment_failed');
+    }
     return updated;
   });
 }

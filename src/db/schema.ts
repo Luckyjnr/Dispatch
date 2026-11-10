@@ -296,3 +296,52 @@ export const emails = pgTable(
     index('emails_complaint_id_idx').on(table.complaintId),
   ],
 );
+
+export const slackNotificationKind = pgEnum('slack_notification_kind', [
+  'approval_needed',
+  'refund_approved',
+  'refund_rejected',
+  'payment_failed',
+]);
+export const slackNotificationStatus = pgEnum('slack_notification_status', [
+  'pending',
+  'sent',
+  'failed',
+  'skipped',
+]);
+export const slackNotifications = pgTable(
+  'slack_notifications',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    dedupeKey: text('dedupe_key').notNull(),
+    kind: slackNotificationKind('kind').notNull(),
+    refundId: uuid('refund_id').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: slackNotificationStatus('status').notNull().default('pending'),
+    attempts: integer('attempts').notNull().default(0),
+    lastErrorCode: text('last_error_code'),
+    createdAt: createdAt(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({ name: 'slack_notifications_pkey', columns: [table.id] }),
+    unique('slack_notifications_dedupe_key_unique').on(table.dedupeKey),
+    foreignKey({
+      name: 'slack_notifications_refund_id_fkey',
+      columns: [table.refundId],
+      foreignColumns: [refunds.id],
+    }),
+    check(
+      'slack_notifications_attempts_nonnegative',
+      sql`${table.attempts} >= 0`,
+    ),
+    check(
+      'slack_notifications_sent_at_matches_status',
+      sql`(${table.status} = 'sent') = (${table.sentAt} is not null)`,
+    ),
+    index('slack_notifications_pending_created_at_idx')
+      .on(table.createdAt, table.id)
+      .where(sql`${table.status} = 'pending'`),
+    index('slack_notifications_refund_id_idx').on(table.refundId),
+  ],
+);

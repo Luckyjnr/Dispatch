@@ -19,6 +19,7 @@ import { runAgent } from '../src/agent/run-agent.js';
 import { verifyPassword } from '../src/auth/passwords.js';
 import { logger } from '../src/lib/logger.js';
 import { testDb } from './db-helper.js';
+import { FakeSlack } from './fakes/fake-slack.js';
 import { FakeMailTransport } from './fakes/fake-mail.js';
 import { FakeGateway } from './fakes/fake-gateway.js';
 import { FakeLlm } from './fakes/fake-llm.js';
@@ -34,6 +35,7 @@ beforeEach(async () => {
   app = createApp({
     gateway,
     emailTransport,
+    slack: { webhookUrl: null },
     latestTest: () => Promise.resolve(null),
   });
 });
@@ -373,7 +375,12 @@ test('unexpected errors never return driver, provider or holdout details', async
   const spy = vi.fn(() =>
     Promise.reject(new Error('secret SQL or provider response')),
   );
-  app = createApp({ gateway, emailTransport, latestTest: spy });
+  app = createApp({
+    gateway,
+    emailTransport,
+    slack: { webhookUrl: null },
+    latestTest: spy,
+  });
   const cookie = await signIn();
   const response = await app.request('/api/dashboard/summary', {
     headers: { Cookie: cookie },
@@ -415,6 +422,7 @@ test.each([false, true])(
       app = createApp({
         gateway,
         emailTransport,
+        slack: { webhookUrl: null },
         latestTest: () => Promise.reject(failure),
       });
       const cookie = await signIn();
@@ -709,4 +717,41 @@ test('complaint detail exposes delivery metadata for the latest reply and never 
   expect(delivered.emails[0]).toMatchObject({ status: 'sent', attempts: 1 });
   expect(typeof delivered.emails[0]?.sentAt).toBe('string');
   expect(delivered.emails[0]).not.toHaveProperty('body');
+});
+
+test('approval flushes Slack after payout and complaint metadata contains no webhook or payload', async () => {
+  const http = new FakeSlack();
+  app = createApp({
+    gateway,
+    emailTransport,
+    slack: {
+      webhookUrl: 'https://hooks.slack.com/services/fake/test/not-real',
+      post: http.post,
+    },
+    latestTest: () => Promise.resolve(null),
+  });
+  const refund = await pending();
+  const cookie = await signIn();
+  expect(
+    (await post(`/api/refunds/${refund.id}/approve`, {}, cookie)).status,
+  ).toBe(200);
+  expect(http.messages).toHaveLength(2);
+  expect(JSON.stringify(http.messages)).toContain('Paid once');
+  const [stored] = await testDb
+    .select()
+    .from(refunds)
+    .where(eq(refunds.id, refund.id));
+  if (!stored?.complaintId) throw new Error('Missing complaint');
+  const response: unknown = await (
+    await app.request(`/api/complaints/${stored.complaintId}`, {
+      headers: { Cookie: cookie },
+    })
+  ).json();
+  expect(response).toMatchObject({
+    slack: { notification: { kind: 'refund_approved', status: 'sent' } },
+  });
+  const slack = z
+    .object({ slack: z.record(z.string(), z.unknown()) })
+    .parse(response).slack;
+  expect(JSON.stringify(slack)).not.toMatch(/hooks\.slack|payload/);
 });

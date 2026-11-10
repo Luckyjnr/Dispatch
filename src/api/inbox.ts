@@ -8,6 +8,7 @@ import {
   emails,
   orders,
   refunds,
+  slackNotifications,
 } from '../db/schema.js';
 import { config } from '../config/env.js';
 import { plainRefundReason } from '../../shared/problem-labels.js';
@@ -210,7 +211,23 @@ export async function complaintDetail(id: string) {
     .from(emails)
     .where(eq(emails.complaintId, id))
     .orderBy(desc(emails.createdAt), desc(emails.id));
+  const [slack] = await db
+    .select({
+      kind: slackNotifications.kind,
+      status: slackNotifications.status,
+      sentAt: slackNotifications.sentAt,
+      createdAt: slackNotifications.createdAt,
+    })
+    .from(slackNotifications)
+    .innerJoin(refunds, eq(refunds.id, slackNotifications.refundId))
+    .where(eq(refunds.complaintId, id))
+    .orderBy(desc(slackNotifications.createdAt), desc(slackNotifications.id))
+    .limit(1);
   return {
+    slack: {
+      configured: Boolean(config.SLACK_WEBHOOK_URL),
+      notification: slack ?? null,
+    },
     emails: notifications.map(({ dedupeKey, ...email }) => ({
       ...email,
       isLatestReply: run !== undefined && dedupeKey === `agent-reply:${run.id}`,

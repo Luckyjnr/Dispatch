@@ -7,6 +7,10 @@ if (existsSync('.env')) loadEnvFile('.env');
 
 const databaseUrl = z.url({ protocol: /^postgres(ql)?$/ });
 const schema = z.object({
+  SLACK_WEBHOOK_URL: z
+    .url()
+    .startsWith('https://hooks.slack.com/services/')
+    .optional(),
   MAIL_HOST: z.string().trim().min(1).default('localhost'),
   MAIL_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
   MAIL_FROM: z

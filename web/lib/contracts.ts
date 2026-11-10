@@ -123,6 +123,22 @@ export const emailSchema = z.object({
 });
 export type CustomerEmail = z.infer<typeof emailSchema>;
 export const complaintDetailSchema = z.object({
+  slack: z.object({
+    configured: z.boolean(),
+    notification: z
+      .object({
+        kind: z.enum([
+          'approval_needed',
+          'refund_approved',
+          'refund_rejected',
+          'payment_failed',
+        ]),
+        status: z.enum(['pending', 'sent', 'failed', 'skipped']),
+        sentAt: z.iso.datetime().nullable(),
+        createdAt: z.iso.datetime(),
+      })
+      .nullable(),
+  }),
   emails: z.array(emailSchema),
   complaint: z.object({
     id: z.uuid(),
