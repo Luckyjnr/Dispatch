@@ -9,6 +9,8 @@ import type { SlackKind } from './messages.js';
 export type SlackPost = (url: string, init: RequestInit) => Promise<Response>;
 export type SlackSenderOptions = {
   limit?: number;
+  maxWaitMs?: number;
+  scriptRun?: boolean;
   webhookUrl?: string | null;
   post?: SlackPost;
   wait?: (ms: number) => Promise<void>;
@@ -19,7 +21,7 @@ export function retryAfterMs(value: string | null, now = Date.now()): number {
     ? Number(value)
     : (Date.parse(value) - now) / 1000;
   return Number.isFinite(seconds) && seconds >= 0
-    ? Math.min(60_000, Math.ceil(seconds * 1000))
+    ? Math.ceil(seconds * 1000)
     : 1000;
 }
 type Claimed = {
@@ -32,6 +34,8 @@ type Claimed = {
 };
 export async function sendPendingSlack({
   limit = 20,
+  maxWaitMs = 60000,
+  scriptRun = false,
   webhookUrl = config.SLACK_WEBHOOK_URL,
   post = fetch,
   wait = delay,
@@ -40,6 +44,19 @@ export async function sendPendingSlack({
     throw new Error('Slack batch limit must be a positive integer.');
   if (webhookUrl && !webhookUrl.startsWith('https://hooks.slack.com/services/'))
     throw new Error('Slack webhook configuration is invalid.');
+  if (
+    !Number.isSafeInteger(maxWaitMs) ||
+    maxWaitMs < 0 ||
+    maxWaitMs > 2_147_483_647
+  )
+    throw new Error(
+      'Slack maxWaitMs must be a nonnegative timer-safe integer.',
+    );
+  const counts = { sent: 0, pending: 0, failed: 0, notConfigured: !webhookUrl };
+  if (!webhookUrl) {
+    logger.info('Slack not set up');
+    return counts;
+  }
   const client = await pool.connect();
   const reader = drizzle(client, { schema });
   let connectionError: Error | undefined;
@@ -50,7 +67,6 @@ export async function sendPendingSlack({
   function assertConnection() {
     if (connectionError) throw connectionError;
   }
-  const counts = { sent: 0, pending: 0, failed: 0, skipped: 0 };
   let inTransaction = false;
   try {
     await client.query('BEGIN');
@@ -59,17 +75,12 @@ export async function sendPendingSlack({
     // no database transaction is held open while posting or waiting on Slack.
     const claimed = await client.query<Claimed>(
       `
-      UPDATE slack_notifications SET
-        attempts = CASE WHEN NOT $2::boolean THEN attempts WHEN attempts < 5 THEN attempts + 1 ELSE attempts END,
-        status = CASE WHEN NOT $2::boolean THEN 'skipped'::slack_notification_status WHEN attempts >= 5 THEN 'failed'::slack_notification_status ELSE status END,
-        last_error_code = CASE WHEN NOT $2::boolean THEN null WHEN attempts >= 5 THEN 'RETRY_LIMIT' ELSE last_error_code END
-      WHERE status = 'pending' AND id IN (
-        SELECT id FROM slack_notifications WHERE status = 'pending'
-          AND pg_try_advisory_lock(hashtextextended('dispatch-slack:' || id::text, 0))
-        ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED
-      ) RETURNING id, refund_id AS "refundId", kind, status, attempts, created_at AS "createdAt"
+      SELECT id, refund_id AS "refundId", kind, status, attempts, created_at AS "createdAt"
+      FROM slack_notifications WHERE status = 'pending'
+        AND pg_try_advisory_lock(hashtextextended('dispatch-slack:' || id::text, 0))
+      ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED
     `,
-      [limit, Boolean(webhookUrl)],
+      [limit],
     );
     await client.query('COMMIT');
     inTransaction = false;
@@ -80,16 +91,6 @@ export async function sendPendingSlack({
     );
     for (const notification of claimed.rows) {
       assertConnection();
-      if (notification.status === 'skipped') {
-        counts.skipped += 1;
-        continue;
-      }
-      if (notification.status === 'failed') {
-        counts.failed += 1;
-        continue;
-      }
-      if (!webhookUrl)
-        throw new Error('Slack configuration changed while sending.');
       // Refresh from the current DB row, especially the payout outcome of an
       // approval. Reuse this checked-out connection instead of starving the pool.
       const payload = await currentRefundMessage(
@@ -97,10 +98,21 @@ export async function sendPendingSlack({
         notification.refundId,
         notification.kind,
       );
-      await client.query(
-        'UPDATE slack_notifications SET payload = $2::jsonb WHERE id = $1',
+      // Claiming is read-only. Consume an attempt immediately before POST,
+      // rechecking pending to handle an old snapshot after another sender finishes.
+      const attempt = await client.query<{ attempts: number }>(
+        "UPDATE slack_notifications SET attempts = attempts + 1, payload = $2::jsonb WHERE id = $1 AND status = 'pending' AND attempts < 5 RETURNING attempts",
         [notification.id, JSON.stringify(payload)],
       );
+      const postedAttempt = attempt.rows[0]?.attempts;
+      if (postedAttempt === undefined) {
+        const exhausted = await client.query(
+          "UPDATE slack_notifications SET status = 'failed', last_error_code = coalesce(last_error_code, 'RETRY_LIMIT') WHERE id = $1 AND status = 'pending' AND attempts >= 5",
+          [notification.id],
+        );
+        counts.failed += exhausted.rowCount ?? 0;
+        continue;
+      }
       let code: string | null = null;
       let backoff = 0;
       try {
@@ -149,9 +161,13 @@ export async function sendPendingSlack({
           { err: { code }, notificationId: notification.id },
           'Slack notification could not be posted',
         );
-        if (notification.attempts >= 5) counts.failed += 1;
+        if (postedAttempt >= 5) counts.failed += 1;
         else counts.pending += 1;
-        if (backoff > 0) await wait(backoff);
+        if (code === 'SLACK_HTTP_429') {
+          if (scriptRun && backoff > 0 && backoff <= maxWaitMs)
+            await wait(backoff);
+          break;
+        }
         continue;
       }
       await client.query(

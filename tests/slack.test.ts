@@ -17,6 +17,7 @@ import {
 } from '../src/refunds/service.js';
 import * as outbox from '../src/slack/outbox.js';
 import { refundMessage, slackText } from '../src/slack/messages.js';
+import { requeueSkippedSlack } from '../src/slack/requeue.js';
 import { sendPendingSlack, retryAfterMs } from '../src/slack/sender.js';
 import { logger } from '../src/lib/logger.js';
 import { testDb } from './db-helper.js';
@@ -172,13 +173,13 @@ test('sender posts each notification once, and refreshes the approval after payo
     sent: 2,
     pending: 0,
     failed: 0,
-    skipped: 0,
+    notConfigured: false,
   });
   expect(await sendPendingSlack(options)).toEqual({
     sent: 0,
     pending: 0,
     failed: 0,
-    skipped: 0,
+    notConfigured: false,
   });
   expect(http.messages).toHaveLength(2);
   const [approved] = await testDb
@@ -192,11 +193,16 @@ test('429 respects bounded retry-after and leaves pending until the fifth failur
   await requestRefund(await fixture());
   const http = new FakeSlack();
   http.status = 429;
-  http.retryAfter = '90';
+  http.retryAfter = '60';
   const wait = vi
     .fn<(ms: number) => Promise<void>>()
     .mockResolvedValue(undefined);
-  const options = { webhookUrl: webhook, post: http.post, wait };
+  const options = {
+    webhookUrl: webhook,
+    post: http.post,
+    wait,
+    scriptRun: true,
+  };
   const log = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
   try {
     expect(await sendPendingSlack(options)).toMatchObject({ pending: 1 });
@@ -223,18 +229,24 @@ test('429 respects bounded retry-after and leaves pending until the fifth failur
     log.mockRestore();
   }
 });
-test('missing webhook skips pending rows without posting or incrementing attempts', async () => {
+test('missing webhook preserves pending rows until a webhook is configured', async () => {
   await requestRefund(await fixture());
   const http = new FakeSlack();
-  expect(await sendPendingSlack({ webhookUrl: null, post: http.post })).toEqual(
-    { sent: 0, pending: 0, failed: 0, skipped: 1 },
-  );
+  const before = await testDb.select().from(slackNotifications);
+  const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  try {
+    expect(
+      await sendPendingSlack({ webhookUrl: null, post: http.post }),
+    ).toEqual({ sent: 0, pending: 0, failed: 0, notConfigured: true });
+    expect(info).toHaveBeenCalledExactlyOnceWith('Slack not set up');
+  } finally {
+    info.mockRestore();
+  }
   expect(http.messages).toHaveLength(0);
-  expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
-    status: 'skipped',
-    attempts: 0,
-    sentAt: null,
-  });
+  expect(await testDb.select().from(slackNotifications)).toEqual(before);
+  expect(
+    await sendPendingSlack({ webhookUrl: webhook, post: http.post }),
+  ).toMatchObject({ sent: 1, notConfigured: false });
 });
 test('only refunds that needed approval produce a payment_failed notification', async () => {
   const large = await requestRefund(await fixture());
@@ -328,5 +340,120 @@ test.each([302, 400, 500])(
       attempts: 1,
       lastErrorCode: `SLACK_HTTP_${String(status)}`,
     });
+  },
+);
+
+test('a first-row 429 stops the batch and unposted claims retain zero attempts', async () => {
+  const first = await requestRefund(await fixture());
+  await requestRefund(await fixture());
+  await testDb
+    .update(slackNotifications)
+    .set({ createdAt: new Date('2020-01-01') })
+    .where(eq(slackNotifications.refundId, first.id));
+  const http = new FakeSlack();
+  http.status = 429;
+  http.retryAfter = '60';
+  const wait = vi
+    .fn<(ms: number) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  await sendPendingSlack({
+    webhookUrl: webhook,
+    post: http.post,
+    wait,
+    maxWaitMs: 0,
+  });
+  expect(http.messages).toHaveLength(1);
+  expect(wait).not.toHaveBeenCalled();
+  const rows = await testDb
+    .select()
+    .from(slackNotifications)
+    .orderBy(slackNotifications.createdAt);
+  expect(rows[0]).toMatchObject({
+    status: 'pending',
+    attempts: 1,
+    lastErrorCode: 'SLACK_HTTP_429',
+  });
+  expect(rows[1]).toMatchObject({
+    status: 'pending',
+    attempts: 0,
+    lastErrorCode: null,
+  });
+});
+test('claims alone do not consume attempts when payload building fails', async () => {
+  await requestRefund(await fixture());
+  const http = new FakeSlack();
+  const spy = vi
+    .spyOn(outbox, 'currentRefundMessage')
+    .mockRejectedValueOnce(new Error('Simulated read failure'));
+  try {
+    await expect(
+      sendPendingSlack({ webhookUrl: webhook, post: http.post }),
+    ).rejects.toThrow('Simulated read failure');
+  } finally {
+    spy.mockRestore();
+  }
+  expect(http.messages).toHaveLength(0);
+  expect((await testDb.select().from(slackNotifications))[0]).toMatchObject({
+    status: 'pending',
+    attempts: 0,
+  });
+  expect(
+    await sendPendingSlack({ webhookUrl: webhook, post: http.post }),
+  ).toMatchObject({ sent: 1 });
+});
+test('requeue resets skipped rows and leaves failed rows alone', async () => {
+  const skipped = await requestRefund(await fixture());
+  const failed = await requestRefund(await fixture());
+  await testDb
+    .update(slackNotifications)
+    .set({ status: 'skipped', attempts: 3, lastErrorCode: 'SLACK_HTTP_500' })
+    .where(eq(slackNotifications.refundId, skipped.id));
+  await testDb
+    .update(slackNotifications)
+    .set({ status: 'failed', attempts: 5, lastErrorCode: 'SLACK_HTTP_500' })
+    .where(eq(slackNotifications.refundId, failed.id));
+  expect(await requeueSkippedSlack()).toBe(1);
+  expect(
+    (
+      await testDb
+        .select()
+        .from(slackNotifications)
+        .where(eq(slackNotifications.refundId, skipped.id))
+    )[0],
+  ).toMatchObject({ status: 'pending', attempts: 0, lastErrorCode: null });
+  expect(
+    (
+      await testDb
+        .select()
+        .from(slackNotifications)
+        .where(eq(slackNotifications.refundId, failed.id))
+    )[0],
+  ).toMatchObject({
+    status: 'failed',
+    attempts: 5,
+    lastErrorCode: 'SLACK_HTTP_500',
+  });
+});
+test.each([
+  { scriptRun: true, maxWaitMs: 1000 },
+  { scriptRun: false, maxWaitMs: 60000 },
+])(
+  'does not wait outside script mode or beyond the budget: %j',
+  async (options) => {
+    await requestRefund(await fixture());
+    const http = new FakeSlack();
+    http.status = 429;
+    http.retryAfter = '2';
+    const wait = vi
+      .fn<(ms: number) => Promise<void>>()
+      .mockResolvedValue(undefined);
+    await sendPendingSlack({
+      ...options,
+      webhookUrl: webhook,
+      post: http.post,
+      wait,
+    });
+    expect(wait).not.toHaveBeenCalled();
+    expect(http.messages).toHaveLength(1);
   },
 );

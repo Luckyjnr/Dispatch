@@ -146,13 +146,14 @@ export default async function ComplaintPage({
                   Posted to Slack at{' '}
                   <LocalTime value={data.slack.notification.sentAt} />
                 </p>
-              ) : !data.slack.configured ||
-                data.slack.notification?.status === 'skipped' ? (
+              ) : !data.slack.configured ? (
                 <p>Slack not set up</p>
               ) : data.slack.notification?.status === 'failed' ? (
                 <p>
                   Couldn&apos;t post to Slack. The retry limit has been reached.
                 </p>
+              ) : data.slack.notification?.status === 'skipped' ? (
+                <p>Not posted. Requeue this notification to send it.</p>
               ) : data.slack.notification ? (
                 <p>Waiting to post</p>
               ) : (

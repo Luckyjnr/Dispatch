@@ -43,7 +43,8 @@
     "eval:testset": "tsx src/scripts/eval-testset.ts",
     "refunds:payout": "tsx src/scripts/refunds-payout.ts",
     "emails:send": "tsx src/scripts/emails-send.ts",
-    "slack:send": "tsx src/scripts/slack-send.ts"
+    "slack:send": "tsx src/scripts/slack-send.ts",
+    "slack:requeue-skipped": "tsx src/scripts/slack-requeue-skipped.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

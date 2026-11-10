@@ -49,7 +49,7 @@ try {
   }
   const delivery = await sendPendingEmails({ limit: 100 });
   logger.info(delivery, 'Demo customer email delivery completed');
-  const slack = await sendPendingSlack({ limit: 100 });
+  const slack = await sendPendingSlack({ limit: 100, scriptRun: true });
   logger.info(slack, 'Demo Slack notification delivery completed');
 } catch (error) {
   if (error instanceof DemoOptionsError) {

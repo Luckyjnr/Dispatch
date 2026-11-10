@@ -12,6 +12,7 @@ import {
   orders,
   refunds,
   sessions,
+  slackNotifications,
   users,
 } from '../src/db/schema.js';
 import { requestRefund } from '../src/refunds/service.js';
@@ -754,4 +755,37 @@ test('approval flushes Slack after payout and complaint metadata contains no web
     .object({ slack: z.record(z.string(), z.unknown()) })
     .parse(response).slack;
   expect(JSON.stringify(slack)).not.toMatch(/hooks\.slack|payload/);
+});
+
+test('approval never waits for Slack retry-after, even when injected options request a wait', async () => {
+  const http = new FakeSlack();
+  http.status = 429;
+  http.retryAfter = '60';
+  const wait = vi
+    .fn<(ms: number) => Promise<void>>()
+    .mockResolvedValue(undefined);
+  app = createApp({
+    gateway,
+    emailTransport,
+    slack: {
+      webhookUrl: 'https://hooks.slack.com/services/fake/test/not-real',
+      post: http.post,
+      wait,
+      maxWaitMs: 60000,
+      scriptRun: true,
+      limit: 100,
+    },
+    latestTest: () => Promise.resolve(null),
+  });
+  const refund = await pending();
+  const cookie = await signIn();
+  const response = await post(`/api/refunds/${refund.id}/approve`, {}, cookie);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ status: 'succeeded' });
+  expect(wait).not.toHaveBeenCalled();
+  expect(http.messages).toHaveLength(1);
+  expect(gateway.calls).toBe(1);
+  const rows = await testDb.select().from(slackNotifications);
+  expect(rows.map((row) => row.attempts).sort()).toEqual([0, 1]);
+  expect(rows.every((row) => row.status === 'pending')).toBe(true);
 });

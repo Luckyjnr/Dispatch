@@ -1,8 +1,9 @@
 # Slack approval notifications
 
 Set the optional incoming webhook in `.env`, apply `pnpm db:migrate`, and run
-`pnpm slack:send` to post one batch. With no webhook, pending rows become skipped
-without making HTTP requests. Never print the webhook or place it in source.
+`pnpm slack:send` to post one batch. With no webhook, pending rows are left untouched
+without making HTTP requests. Use `pnpm slack:requeue-skipped` to restore rows
+skipped by older versions. Never print the webhook or place it in source.
 Approval/rejection API actions and the end of `demo:prepare` flush this outbox
 alongside email. The scheduled worker comes later.
 
@@ -18,7 +19,9 @@ are used. Email addresses are redacted, untrusted text is escaped, and text
 fields are capped at 200 characters. Complaint bodies are never loaded.
 
 The sender uses `SKIP LOCKED` plus session advisory locks, like email, and holds
-no transaction open across HTTP or backoff waits. Retry-after waits are capped
-at 60 seconds. Five failed attempts exhaust retries. Only short error codes and
+no transaction open across HTTP or backoff waits. A 429 stops the batch immediately. Scripts may wait when retry-after fits
+within `maxWaitMs` (default 60000); API calls use `maxWaitMs: 0` and at most five
+rows, with no backoff waits. Claims do not consume attempts; only a POST does.
+Five failed POSTs exhaust retries. Only short error codes and
 notification IDs are logged. Delivery can still repeat across a lost HTTP reply
 or a crash after Slack accepts a message but before the database records sent.

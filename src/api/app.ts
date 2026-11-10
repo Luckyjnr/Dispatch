@@ -60,7 +60,12 @@ export function createApp(
   }
   async function flushSlack() {
     try {
-      await sendPendingSlack(options.slack);
+      await sendPendingSlack({
+        ...options.slack,
+        maxWaitMs: 0,
+        limit: 5,
+        scriptRun: false,
+      });
     } catch (error) {
       logger.error(
         {
