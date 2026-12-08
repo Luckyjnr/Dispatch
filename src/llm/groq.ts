@@ -22,6 +22,7 @@ export class GroqClient implements LlmClient {
       retryRateLimits?: boolean;
       model?: string;
       beforeCall?: () => Promise<void>;
+      singleAttempt?: boolean;
     } = {},
   ) {}
 
@@ -33,7 +34,8 @@ export class GroqClient implements LlmClient {
       baseURL: config.LLM_BASE_URL,
       apiKey: config.LLM_API_KEY,
       timeout: 30_000,
-      maxRetries: 2,
+      maxRetries: this.options.singleAttempt ? 0 : 2,
+      ...(this.options.singleAttempt ? { logLevel: 'off' as const } : {}),
       // Let our bounded retry-after policy own 429s. Keep SDK retries for
       // connection errors and server failures without multiplying 429 retries.
       fetch: async (url, init) => {
@@ -62,6 +64,7 @@ export class GroqClient implements LlmClient {
         cause = cause instanceof Error ? cause.cause : undefined;
       }
       if (
+        this.options.singleAttempt ||
         this.options.retryRateLimits === false ||
         !(error instanceof OpenAI.APIError) ||
         error.status !== 429

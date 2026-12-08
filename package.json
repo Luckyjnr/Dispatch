@@ -50,7 +50,8 @@
     "build:server": "tsc -p tsconfig.build.json",
     "db:migrate:prod": "node dist/src/db/migrate.js",
     "db:seed:prod": "node dist/src/db/seed.js",
-    "worker:start": "node dist/src/worker/index.js"
+    "worker:start": "node dist/src/worker/index.js",
+    "llm:check": "tsx src/scripts/llm-check.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",

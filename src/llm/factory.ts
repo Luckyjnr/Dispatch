@@ -6,7 +6,11 @@ import { GroqClient } from './groq.js';
 import { assertDailyBudget } from './budget.js';
 import type { LlmProvider, ProviderName } from './provider.js';
 export function createLlmClient(
-  options: { provider?: ProviderName; model?: string } = {},
+  options: {
+    provider?: ProviderName;
+    model?: string;
+    singleAttempt?: boolean;
+  } = {},
 ): LlmProvider {
   if (
     (options.provider ?? config.LLM_PROVIDER) === 'anthropic' &&
@@ -16,9 +20,14 @@ export function createLlmClient(
   return (options.provider ?? config.LLM_PROVIDER) === 'anthropic'
     ? new AnthropicClient({
         model: options.model,
+        singleAttempt: options.singleAttempt,
         beforeCall: assertDailyBudget,
       })
-    : new GroqClient({ model: options.model, beforeCall: assertDailyBudget });
+    : new GroqClient({
+        model: options.model,
+        singleAttempt: options.singleAttempt,
+        beforeCall: assertDailyBudget,
+      });
 }
 
 export function providerSettings(

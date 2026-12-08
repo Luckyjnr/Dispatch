@@ -9,6 +9,7 @@ import { config } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { assertDailyBudget } from './budget.js';
 import { recordLlmCall } from './ledger.js';
+import { safeProviderMessage, requestText } from './diagnostics.js';
 import { costMicroUsd } from './cost.js';
 import {
   InvalidStructuredOutputError,
@@ -17,6 +18,77 @@ import {
   type LlmClient,
   type LlmProvider,
 } from './provider.js';
+
+const unsupportedKeywords = new Set([
+  '$schema',
+  '$id',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'pattern',
+  'format',
+  'minItems',
+  'maxItems',
+]);
+export function toAnthropicToolSchema(
+  schema: Record<string, unknown>,
+): Record<string, unknown> {
+  const maps = new Set([
+    'properties',
+    '$defs',
+    'definitions',
+    'patternProperties',
+  ]);
+  function clean(value: unknown, schemaMap = false): unknown {
+    if (Array.isArray(value)) return value.map((item) => clean(item));
+    if (typeof value !== 'object' || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value)
+        .filter(([key]) => schemaMap || !unsupportedKeywords.has(key))
+        .map(([key, child]) => [
+          key,
+          clean(child, !schemaMap && maps.has(key)),
+        ]),
+    );
+  }
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key]) => !unsupportedKeywords.has(key))
+      .map(([key, value]) => [key, clean(value, maps.has(key))]),
+  );
+}
+export function anthropic4xxDetail(
+  error: unknown,
+  protectedText: string[] = [],
+): { type?: string; message?: string } {
+  if (
+    !(error instanceof Anthropic.APIError) ||
+    typeof error.status !== 'number' ||
+    error.status < 400 ||
+    error.status >= 500
+  )
+    return {};
+  const body: unknown = error.error;
+  if (typeof body !== 'object' || body === null) return {};
+  const detail =
+    'error' in body && typeof body.error === 'object' && body.error !== null
+      ? body.error
+      : body;
+  return {
+    ...('type' in detail &&
+    typeof detail.type === 'string' &&
+    /^[a-z_]{2,80}$/.test(detail.type)
+      ? { type: detail.type }
+      : {}),
+    ...('message' in detail && typeof detail.message === 'string'
+      ? { message: safeProviderMessage(detail.message, protectedText) }
+      : {}),
+  };
+}
 
 type Request = MessageCreateParamsNonStreaming;
 type Transport = (input: Request) => Promise<Message>;
@@ -102,6 +174,7 @@ export class AnthropicClient implements LlmProvider {
       transport?: Transport;
       wait?: (ms: number) => Promise<unknown>;
       beforeCall?: () => Promise<void>;
+      singleAttempt?: boolean;
     } = {},
   ) {
     this.model = options.model ?? config.ANTHROPIC_MODEL;
@@ -123,6 +196,7 @@ export class AnthropicClient implements LlmProvider {
             apiKey: config.ANTHROPIC_API_KEY,
             timeout: 30000,
             maxRetries: 0,
+            logLevel: 'off',
           });
           response = await this.sdk.messages.create(input);
         }
@@ -140,11 +214,30 @@ export class AnthropicClient implements LlmProvider {
       } catch (error) {
         const status: unknown =
           error instanceof Anthropic.APIError ? error.status : undefined;
+        if (typeof status === 'number' && status >= 400 && status < 500) {
+          const protectedText = input.messages.flatMap((message) =>
+            requestText(message.content),
+          );
+          logger.error(
+            {
+              err: {
+                status,
+                errorClass:
+                  error instanceof Error
+                    ? error.constructor.name
+                    : 'UnknownError',
+                ...anthropic4xxDetail(error, protectedText),
+              },
+            },
+            'Anthropic request rejected',
+          );
+        }
         const retryable =
           error instanceof Anthropic.APIConnectionError ||
           (error instanceof Anthropic.APIError &&
             (error.status === 429 || (error.status ?? 0) >= 500));
-        if (!retryable || attempt >= 2) throw error;
+        if (!retryable || this.options.singleAttempt || attempt >= 2)
+          throw error;
         const headers: unknown =
           error instanceof Anthropic.APIError ? error.headers : undefined;
         const requestId: unknown =
@@ -197,7 +290,7 @@ export class AnthropicClient implements LlmProvider {
             strict: true,
             description: tool.function.description,
             input_schema: {
-              ...tool.function.parameters,
+              ...toAnthropicToolSchema(tool.function.parameters ?? {}),
               type: 'object' as const,
             },
           };
@@ -230,7 +323,10 @@ export class AnthropicClient implements LlmProvider {
             name: input.schemaName,
             strict: true,
             description: 'Return the requested structured facts.',
-            input_schema: { ...input.jsonSchema, type: 'object' },
+            input_schema: {
+              ...toAnthropicToolSchema(input.jsonSchema),
+              type: 'object',
+            },
           },
         ],
         tool_choice: {

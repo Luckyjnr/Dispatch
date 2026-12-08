@@ -33,3 +33,5 @@ Prices are in `src/llm/cost.ts`, in integer micro-USD. `llm_calls` is the billin
 `eval:agent`, `eval:extract` and `eval:testset` accept `--provider groq|anthropic` and `--model <id>`. Saved results read token and cost totals from their own ledger call IDs and include provider, model, cost in micro-USD, and `temperatureSet` plus the temperature value (null for Anthropic). Overrides apply only to that invocation. No provider credentials are passed to the web container.
 
 Demo reseeding preserves the billing ledger and clears links to deleted agent runs. Test cleanup clears the isolated test ledger between tests.
+
+Before running an eval, run `pnpm llm:check`. It makes one structured extraction attempt on a fixed sample and one harmless tool-call attempt using the configured provider, with all provider/SDK retries disabled. It validates both responses in code, executes no agent tool, and prints only pass/fail diagnostics, HTTP status, token counts and cost. These calls use the normal billing ledger and daily budget. Fix any failure before starting an eval; the check is never run automatically by tests.

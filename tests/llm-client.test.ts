@@ -421,3 +421,26 @@ test('a budget failure wrapped by the SDK keeps its code and is not rate-limit r
   expect(mocks.complete).toHaveBeenCalledTimes(1);
   expect(delay).not.toHaveBeenCalled();
 });
+
+test('single-attempt checks disable SDK and rate-limit retries', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  const failure = new OpenAI.APIError(
+    429,
+    {},
+    'Rate limited',
+    new Headers({ 'retry-after': '1' }),
+  );
+  mocks.complete.mockRejectedValueOnce(failure);
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await expect(
+    new OpenAiCompatibleClient({ singleAttempt: true }).completeJson(input),
+  ).rejects.toBe(failure);
+  expect(mocks.construct.mock.calls[0]?.[0]).toMatchObject({
+    maxRetries: 0,
+    logLevel: 'off',
+  });
+  expect(mocks.complete).toHaveBeenCalledTimes(1);
+  expect(delay).not.toHaveBeenCalled();
+});
