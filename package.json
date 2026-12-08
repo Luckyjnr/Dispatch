@@ -46,7 +46,11 @@
     "slack:send": "tsx src/scripts/slack-send.ts",
     "slack:requeue-skipped": "tsx src/scripts/slack-requeue-skipped.ts",
     "slack:backfill": "tsx src/scripts/slack-backfill.ts",
-    "worker": "node dist/src/worker/index.js"
+    "worker": "node dist/src/worker/index.js",
+    "build:server": "tsc -p tsconfig.build.json",
+    "db:migrate:prod": "node dist/src/db/migrate.js",
+    "db:seed:prod": "node dist/src/db/seed.js",
+    "worker:start": "node dist/src/worker/index.js"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

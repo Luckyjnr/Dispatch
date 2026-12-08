@@ -40,7 +40,7 @@ services:
       MAIL_HOST: mailpit
       MAIL_PORT: 1025
       API_PORT: 4000
-    command: ['pnpm', 'db:migrate']
+    command: ['pnpm', 'db:migrate:prod']
     depends_on:
       postgres:
         condition: service_healthy
@@ -78,7 +78,7 @@ services:
     pull_policy: never
     env_file: .env
     environment: *backend_environment
-    command: ['node', 'dist/src/worker/index.js']
+    command: ['pnpm', 'worker:start']
     init: true
     stop_grace_period: 5m
     depends_on:
@@ -95,7 +95,6 @@ services:
       dockerfile: web/Dockerfile
       args:
         API_URL: http://api:4000
-    env_file: .env
     environment:
       NODE_ENV: production
       API_URL: http://api:4000

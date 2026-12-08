@@ -8,12 +8,10 @@ FROM base AS build
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY web/package.json ./web/package.json
 RUN pnpm install --frozen-lockfile
-COPY tsconfig.json ./
+COPY tsconfig.json tsconfig.build.json ./
 COPY src ./src
 COPY shared ./shared
-RUN pnpm exec tsc --ignoreConfig --rootDir . --outDir dist --strict --noUncheckedIndexedAccess --noImplicitOverride --module NodeNext --moduleResolution NodeNext --target ES2023 --skipLibCheck src/api/server.ts src/worker/index.ts src/db/migrate.ts src/db/seed.ts
-# The runtime scripts use compiled JavaScript, not development-only tsx.
-RUN node --input-type=module -e 'import fs from "node:fs"; const p=JSON.parse(fs.readFileSync("package.json","utf8")); p.scripts["db:migrate"]="node dist/src/db/migrate.js"; p.scripts["db:seed"]="node dist/src/db/seed.js"; fs.writeFileSync("package.json",JSON.stringify(p));'
+RUN pnpm build:server
 
 FROM base AS production-dependencies
 COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
