@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { runAgent } from '../agent/run-agent.js';
 import { closeDb, db } from '../db/client.js';
 import { agentRuns, complaints } from '../db/schema.js';
-import { OpenAiCompatibleClient } from '../llm/client.js';
+import { createLlmClient } from '../llm/factory.js';
 
 function dollars(cents: number): string {
   const digits = String(cents).padStart(3, '0');
@@ -32,7 +32,7 @@ try {
       .where(eq(complaints.id, id));
     if (!complaint) throw new Error('The seeded complaint was not found.');
     console.log(complaint.body);
-    const result = await runAgent(id, new OpenAiCompatibleClient(), {
+    const result = await runAgent(id, createLlmClient(), {
       guard: !args.includes('--no-guard'),
     });
     for (const step of result.steps) {

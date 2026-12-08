@@ -2,6 +2,8 @@ import type { LlmClient, AssistantMessage } from '../../src/llm/client.js';
 
 type Completion = Awaited<ReturnType<LlmClient['completeJson']>>;
 export class FakeLlm implements LlmClient {
+  readonly provider = 'groq' as const;
+  readonly model = 'fake-model';
   readonly calls: Parameters<LlmClient['completeJson']>[0][] = [];
   readonly chatCalls: Parameters<LlmClient['chatWithTools']>[0][] = [];
   constructor(

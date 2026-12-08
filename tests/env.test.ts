@@ -72,3 +72,18 @@ test('Slack accepts an incoming webhook placeholder', async () => {
   const { config } = await import('../src/config/env.js');
   expect(config.SLACK_WEBHOOK_URL).toBeDefined();
 });
+
+test('Anthropic selection requires its key, reporting the field name only', async () => {
+  vi.resetModules();
+  vi.stubEnv('LLM_PROVIDER', 'anthropic');
+  vi.stubEnv('ANTHROPIC_API_KEY', '');
+  const failure: unknown = await import('../src/config/env.js').catch(
+    (error: unknown) => error,
+  );
+  expect(failure).toBeInstanceOf(Error);
+  if (!(failure instanceof Error)) throw new Error('Expected invalid config');
+  expect(failure.message).toBe(
+    'Invalid or missing environment variables: ANTHROPIC_API_KEY. Check .env.example.',
+  );
+  expect(failure.message).not.toContain('sk-ant-');
+});

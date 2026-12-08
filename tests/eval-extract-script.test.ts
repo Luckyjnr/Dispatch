@@ -1,11 +1,20 @@
 import { beforeEach, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({
-  production: false,
-  seeded: false,
-  driverError: false,
-  output: [] as string[],
-}));
+const state = vi.hoisted(
+  (): {
+    production: boolean;
+    seeded: boolean;
+    driverError: boolean;
+    output: string[];
+    saved: unknown;
+  } => ({
+    production: false,
+    seeded: false,
+    driverError: false,
+    output: [] as string[],
+    saved: null,
+  }),
+);
 
 vi.mock('../src/config/env.js', () => ({
   config: {
@@ -44,10 +53,22 @@ vi.mock('../src/llm/config.js', () => ({
     LLM_BASE_URL: 'https://example.invalid/v1',
   }),
 }));
-vi.mock('../src/llm/client.js', () => ({
-  OpenAiCompatibleClient: class {
-    readonly fake = true;
-  },
+vi.mock('../src/llm/factory.js', () => ({
+  providerSettings: ({
+    provider = 'groq',
+    model = 'fake',
+  }: { provider?: string; model?: string } = {}) => ({
+    provider,
+    model,
+    reasoningEffort: 'default',
+    temperatureSet: provider === 'groq',
+    temperature: provider === 'groq' ? 0 : null,
+  }),
+  createLlmClient: () => ({ fake: true }),
+}));
+vi.mock('../src/llm/cost.js', () => ({ costMicroUsd: () => 0 }));
+vi.mock('../src/llm/budget.js', () => ({
+  LlmBudgetError: class extends Error {},
 }));
 vi.mock('../src/agent/extract.js', () => ({
   extractComplaint: vi.fn(() =>
@@ -82,7 +103,10 @@ vi.mock('node:fs/promises', () => ({
       ),
     ),
   mkdir: () => Promise.resolve(),
-  writeFile: () => Promise.resolve(),
+  writeFile: (_path: unknown, text: string) => {
+    state.saved = JSON.parse(text) as unknown;
+    return Promise.resolve();
+  },
 }));
 
 beforeEach(() => {
@@ -91,9 +115,10 @@ beforeEach(() => {
   state.seeded = false;
   state.driverError = false;
   state.output = [];
+  state.saved = null;
 });
 
-async function run() {
+async function run(extra: string[] = []) {
   const args = process.argv;
   const exitCode = process.exitCode;
   const log = vi
@@ -101,7 +126,7 @@ async function run() {
     .mockImplementation((...parts: unknown[]) => {
       state.output.push(JSON.stringify(parts));
     });
-  process.argv = ['node', 'eval-extract', '--limit', '1'];
+  process.argv = ['node', 'eval-extract', '--limit', '1', ...extra];
   try {
     await import('../src/scripts/eval-extract.js');
   } finally {
@@ -136,3 +161,25 @@ test('driver errors remain hidden', async () => {
   );
   expect(state.output.join('\n')).not.toContain('private driver');
 });
+
+test.each(['groq', 'anthropic'])(
+  'eval results record whether %s temperature was set',
+  async (provider) => {
+    await run(['--provider', provider, '--model', 'fixture-model']);
+    expect(state.saved).toMatchObject({
+      config: {
+        provider,
+        model: 'fixture-model',
+        temperatureSet: provider === 'groq',
+        temperature: provider === 'groq' ? 0 : null,
+      },
+      summary: {
+        provider,
+        model: 'fixture-model',
+        temperatureSet: provider === 'groq',
+        temperature: provider === 'groq' ? 0 : null,
+        totalCostMicroUsd: 0,
+      },
+    });
+  },
+);

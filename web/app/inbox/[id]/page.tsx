@@ -165,7 +165,13 @@ export default async function ComplaintPage({
               {latestRun ? (
                 <dl className="run-details">
                   <dt>Model</dt>
-                  <dd className="mono">{latestRun.model ?? 'Unknown'}</dd>
+                  <dd className="mono">
+                    {latestRun.model ?? 'Unknown'} ·{' '}
+                    {(
+                      latestRun.inputTokens + latestRun.outputTokens
+                    ).toLocaleString('en-US')}{' '}
+                    tokens · ${(latestRun.costMicroUsd / 1_000_000).toFixed(4)}
+                  </dd>
                   <dt>Tokens</dt>
                   <dd>
                     {latestRun.inputTokens} input · {latestRun.outputTokens}{' '}

@@ -278,6 +278,8 @@ export async function complaintDetail(id: string) {
       ? {
           id: run.id,
           model: run.model,
+          provider: run.provider,
+          costMicroUsd: run.costMicroUsd,
           outcome: run.outcome,
           reply: run.finalReply,
           facts: run.facts,

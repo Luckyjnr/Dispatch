@@ -7,6 +7,7 @@ export const userSchema = z.object({
 });
 export const summarySchema = z.object({
   handledToday: integer,
+  modelSpendTodayMicroUsd: integer,
   paid: z.object({ cents: integer, count: integer }),
   approved: z.object({ cents: integer, count: integer }),
   waiting: z.object({ cents: integer, count: integer }),
@@ -171,6 +172,8 @@ export const complaintDetailSchema = z.object({
     .object({
       id: z.uuid(),
       model: z.string().nullable(),
+      provider: z.string(),
+      costMicroUsd: integer,
       outcome: z.string().nullable(),
       reply: z.string().nullable(),
       facts: z.record(z.string(), z.unknown()).nullable(),

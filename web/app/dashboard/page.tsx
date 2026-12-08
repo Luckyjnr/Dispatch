@@ -89,6 +89,13 @@ export default async function DashboardPage() {
             </p>
           </section>
         </div>
+        <section className="panel detail-card" aria-label="Model spend today">
+          <h2>Model spend today</h2>
+          <p className="mono">
+            ${(summary.modelSpendTodayMicroUsd / 1_000_000).toFixed(4)}
+          </p>
+          <p>Recorded spend since midnight in Lagos</p>
+        </section>
         <div className="dashboard-columns">
           <div className="dashboard-primary">
             <ApprovalPanel approvals={approvals} role={user.role} />

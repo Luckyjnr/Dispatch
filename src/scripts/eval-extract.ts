@@ -22,8 +22,12 @@ import {
   scoredFields,
   type Difference,
 } from '../evals/compare.js';
-import { OpenAiCompatibleClient, type LlmClient } from '../llm/client.js';
-import { getLlmConfig } from '../llm/config.js';
+import type { LlmClient } from '../llm/client.js';
+import { createLlmClient, providerSettings } from '../llm/factory.js';
+import { providerOptions } from '../evals/provider-options.js';
+import { meterExtractionClient } from '../llm/meter-extraction.js';
+import { costMicroUsd } from '../llm/cost.js';
+import { InvalidStructuredOutputError } from '../llm/provider.js';
 
 const labelSchema = complaintFactsSchema
   .omit({ summary: true })
@@ -48,8 +52,9 @@ type CaseResult = {
   pass: boolean;
 };
 
-function parseOptions(): { limit: number; repeat: number } {
-  const args = process.argv.slice(2);
+function parseOptions() {
+  const overrides = providerOptions(process.argv.slice(2));
+  const args = overrides.remaining;
   const options = { limit: 20, repeat: 1 };
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i += 2) {
@@ -78,7 +83,7 @@ function parseOptions(): { limit: number; repeat: number } {
     if (flag === '--limit') options.limit = number;
     else options.repeat = number;
   }
-  return options;
+  return { ...options, provider: overrides.provider, model: overrides.model };
 }
 
 function accuracy(correct: number, total: number) {
@@ -93,7 +98,8 @@ try {
     throw new EvalSetupError(
       'Refusing to run the extraction eval in production.',
     );
-  const { limit, repeat } = parseOptions();
+  const args = parseOptions();
+  const { limit, repeat } = args;
   const directory = new URL('../../evals/extract/', import.meta.url);
   const raw = await readEvalJson(
     new URL('labels.json', directory),
@@ -132,10 +138,11 @@ try {
         `Seeded complaint ${String(index + 1)} was not found.`,
       );
   }
-  const config = getLlmConfig();
+  const config = providerSettings(args);
   const startedAt = new Date().toISOString();
-  const realClient = new OpenAiCompatibleClient();
+  const realClient = createLlmClient(args);
   const calls: CallRecord[] = [];
+  let activeClient: LlmClient = realClient;
   let activeNumber = 0;
   let activeRepeat = 0;
   let lastFinished: number | undefined;
@@ -149,7 +156,7 @@ try {
       }
       const start = performance.now();
       try {
-        const response = await realClient.completeJson(input);
+        const response = await activeClient.completeJson(input);
         calls.push({
           complaintNumber: activeNumber,
           repeat: activeRepeat,
@@ -163,8 +170,14 @@ try {
         calls.push({
           complaintNumber: activeNumber,
           repeat: activeRepeat,
-          model: null,
-          usage: null,
+          model:
+            err instanceof InvalidStructuredOutputError
+              ? err.response.model
+              : null,
+          usage:
+            err instanceof InvalidStructuredOutputError
+              ? err.response.usage
+              : null,
           latencyMs: Math.round(performance.now() - start),
           returned: false,
         });
@@ -191,6 +204,7 @@ try {
       );
     for (let iteration = 1; iteration <= repeat; iteration += 1) {
       activeRepeat = iteration;
+      activeClient = meterExtractionClient(id, realClient);
       const result = await extractComplaint(complaint.body, trackedClient);
       const differences = result.ok ? compareFacts(expected, result.facts) : [];
       const pass =
@@ -274,6 +288,14 @@ try {
     failures: results.filter((row) => !row.result.ok).length,
     totalInputTokens,
     totalOutputTokens,
+    provider: config.provider,
+    totalTokens: totalInputTokens + totalOutputTokens,
+    totalCostMicroUsd: calls.reduce(
+      (sum, call) =>
+        sum +
+        costMicroUsd(config.provider, call.model ?? config.model, call.usage),
+      0,
+    ),
     callsWithUnknownUsage: calls.filter((call) => call.usage === null).length,
     averageLatencyMs: calls.length
       ? Math.round(
@@ -282,9 +304,11 @@ try {
         )
       : 0,
     slowestLatencyMs: Math.max(0, ...calls.map((call) => call.latencyMs)),
-    model: config.LLM_MODEL,
+    model: config.model,
     returnedModels: models,
-    reasoningEffort: config.LLM_REASONING_EFFORT ?? 'default',
+    reasoningEffort: config.reasoningEffort,
+    temperatureSet: config.temperatureSet,
+    temperature: config.temperature,
   };
   console.log('');
   console.log(
@@ -311,16 +335,13 @@ try {
     `Model: ${summary.model}${models.length ? ` (returned: ${models.join(', ')})` : ''}`,
   );
   console.log(`Reasoning effort: ${summary.reasoningEffort}`);
-
-  const baseUrl = new URL(config.LLM_BASE_URL);
-  baseUrl.username = '';
-  baseUrl.password = '';
-  baseUrl.search = '';
-  baseUrl.hash = '';
-  const safeModel = config.LLM_MODEL.replace(/\//g, '_').replace(
-    /[^a-zA-Z0-9_.-]/g,
-    '_',
+  console.log(
+    `Provider: ${summary.provider}; cost: $${(summary.totalCostMicroUsd / 1_000_000).toFixed(6)}`,
   );
+
+  const safeModel = config.model
+    .replace(/\//g, '_')
+    .replace(/[^a-zA-Z0-9_.-]/g, '_');
   const runDirectory = new URL('runs/', directory);
   await mkdir(runDirectory, { recursive: true });
   const destination = new URL(
@@ -331,15 +352,16 @@ try {
     startedAt,
     finishedAt: new Date().toISOString(),
     config: {
-      baseUrl: baseUrl.toString().replaceAll(config.LLM_API_KEY, '[Redacted]'),
-      model: config.LLM_MODEL,
+      provider: config.provider,
+      model: config.model,
       reasoningEffort: summary.reasoningEffort,
+      temperatureSet: config.temperatureSet,
+      temperature: config.temperature,
       limit,
       repeat,
       spacingMs: 2500,
       timeoutMs: 30000,
       maxRetries: 2,
-      temperature: 0,
       scoredFields,
       prompt: COMPLAINT_FACTS_SYSTEM_PROMPT,
     },

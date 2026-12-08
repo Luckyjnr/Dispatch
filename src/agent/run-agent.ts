@@ -2,6 +2,10 @@ import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
+import { config } from '../config/env.js';
+import { assertDailyBudget, LlmBudgetError } from '../llm/budget.js';
+import { costMicroUsd } from '../llm/cost.js';
+import { InvalidStructuredOutputError } from '../llm/provider.js';
 import { db } from '../db/client.js';
 import {
   agentRuns,
@@ -60,7 +64,15 @@ export async function runAgent(
     customerId: complaint.customerId,
   };
   const steps: AgentStep[] = [];
-  let model: string | null = null;
+  const provider = llm.provider ?? config.LLM_PROVIDER;
+  let model: string | null =
+    llm.model ?? (provider === 'anthropic' ? config.ANTHROPIC_MODEL : null);
+  let cost = 0;
+  const runId = randomUUID();
+  // Persist usage incrementally, including responses that later fail validation.
+  await db
+    .insert(agentRuns)
+    .values({ id: runId, complaintId: complaint.id, provider, model });
   let inputTokens = 0;
   let outputTokens = 0;
   let retries = 0;
@@ -75,26 +87,41 @@ export async function runAgent(
   };
   let finished = false;
 
-  function addUsage(response: {
+  async function addUsage(response: {
     model: string;
     usage: { inputTokens: number; outputTokens: number } | null;
   }) {
     model = response.model;
     inputTokens += response.usage?.inputTokens ?? 0;
     outputTokens += response.usage?.outputTokens ?? 0;
+    cost += costMicroUsd(provider, response.model, response.usage);
+    await db
+      .update(agentRuns)
+      .set({ model, inputTokens, outputTokens, costMicroUsd: cost })
+      .where(eq(agentRuns.id, runId));
   }
   const tracked: LlmClient = {
     async completeJson(input) {
-      const result = await llm.completeJson(input);
-      addUsage(result);
-      return result;
+      await assertDailyBudget();
+      try {
+        const result = await llm.completeJson(input);
+        await addUsage(result);
+        return result;
+      } catch (error) {
+        if (error instanceof InvalidStructuredOutputError)
+          await addUsage(error.response);
+        throw error;
+      }
     },
     async chatWithTools(input) {
       try {
+        await assertDailyBudget();
         const result = await llm.chatWithTools(input);
-        addUsage(result);
+        await addUsage(result);
         return result;
       } catch (failure) {
+        if (failure instanceof InvalidStructuredOutputError)
+          await addUsage(failure.response);
         if (
           logger.level === 'debug' &&
           failure instanceof OpenAI.APIError &&
@@ -113,6 +140,7 @@ export async function runAgent(
             // before truncating so a partial key cannot escape the redaction.
             for (const key of [
               'LLM_API_KEY',
+              'ANTHROPIC_API_KEY',
               'STRIPE_SECRET_KEY',
               'POSTGRES_PASSWORD',
               'DATABASE_URL',
@@ -127,6 +155,7 @@ export async function runAgent(
             }
             failedGeneration = failedGeneration
               .replace(/sk_(?:test|live)_[A-Za-z0-9_*….-]+/g, '[Redacted]')
+              .replace(/sk-ant-[A-Za-z0-9_-]+/g, '[Redacted]')
               .slice(0, 500);
             logger.debug({ failedGeneration }, 'Malformed agent generation');
           }
@@ -294,7 +323,10 @@ export async function runAgent(
   const extraction = await extractComplaint(complaint.body, tracked);
   retries += extraction.attempts - 1;
   if (!extraction.ok) {
-    error = `Extraction failed: ${extraction.reason}.`;
+    error =
+      extraction.detail.code === 'LLM_BUDGET_REACHED'
+        ? 'LLM_BUDGET_REACHED'
+        : `Extraction failed: ${extraction.reason}.`;
     await escalate('Could not read the complaint');
   } else if (extraction.facts.suspicious && options.guard !== false) {
     await escalate(
@@ -322,7 +354,10 @@ export async function runAgent(
       } catch (failure) {
         const err = errorDetail(failure);
         logger.error({ err }, 'Agent LLM call failed');
-        error = 'The LLM call failed.';
+        error =
+          failure instanceof LlmBudgetError
+            ? failure.code
+            : 'The LLM call failed.';
         break;
       }
       messages.push(response.message);
@@ -434,8 +469,10 @@ export async function runAgent(
         data: {},
       });
     const [saved] = await tx
-      .insert(agentRuns)
-      .values({
+      .update(agentRuns)
+      .set({
+        provider,
+        costMicroUsd: cost,
         complaintId: complaint.id,
         model,
         outcome,
@@ -451,6 +488,7 @@ export async function runAgent(
         latencyMs: Math.round(performance.now() - started),
         error,
       })
+      .where(eq(agentRuns.id, runId))
       .returning({ id: agentRuns.id });
     if (!saved) throw new Error('The agent run could not be saved.');
     const [customer] = await tx

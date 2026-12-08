@@ -24,6 +24,8 @@ export const logger = pino({
     'TEST_DATABASE_URL',
     'POSTGRES_PASSWORD',
     'STRIPE_SECRET_KEY',
+    'ANTHROPIC_API_KEY',
+    'LLM_API_KEY',
   ],
   ...(config.NODE_ENV === 'development' && process.stdout.isTTY && hasPretty
     ? { transport: { target: 'pino-pretty', options: { colorize: true } } }

@@ -6,8 +6,7 @@ import { closeDb, db } from '../db/client.js';
 import { eq } from 'drizzle-orm';
 import { agentRuns, complaints } from '../db/schema.js';
 import { runAgent } from '../agent/run-agent.js';
-import { OpenAiCompatibleClient } from '../llm/client.js';
-import { getLlmConfig } from '../llm/config.js';
+import { providerSettings, createLlmClient } from '../llm/factory.js';
 import { payApprovedRefunds } from '../refunds/payout.js';
 import { stripeGateway } from '../refunds/stripe-gateway.js';
 import {
@@ -25,14 +24,15 @@ try {
   const { delayMs } = demoOptions(process.argv.slice(2));
   if (config.NODE_ENV === 'production')
     throw new Error('Refusing to prepare demo data in production.');
-  getLlmConfig();
+
+  providerSettings();
+  const llm = createLlmClient();
   await seedDatabase();
   await prepareDemoPayments();
   const rows = await db
     .select({ id: complaints.id })
     .from(complaints)
     .orderBy(complaints.id);
-  const llm = new OpenAiCompatibleClient();
   for (const [index, row] of rows.entries()) {
     if (index > 0) await delay(delayMs);
     const result = await runAgent(row.id, llm, { guard: true });

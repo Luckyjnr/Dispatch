@@ -53,6 +53,7 @@
     "worker:start": "node dist/src/worker/index.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "0.137.0",
     "@hono/node-server": "^2.1.5",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",

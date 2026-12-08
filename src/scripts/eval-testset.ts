@@ -21,12 +21,14 @@ import {
   type AgentLabel,
 } from '../evals/score-agent.js';
 import { replyCheckNames } from '../evals/reply-checks.js';
-import { getLlmConfig } from '../llm/config.js';
-import { OpenAiCompatibleClient } from '../llm/client.js';
+import { providerOptions } from '../evals/provider-options.js';
+import { providerSettings } from '../llm/factory.js';
+import { createLlmClient } from '../llm/factory.js';
 import { logger } from '../lib/logger.js';
 
 function options() {
-  const args = process.argv.slice(2);
+  const overrides = providerOptions(process.argv.slice(2));
+  const args = overrides.remaining;
   let set: 'dev' | 'holdout' | undefined;
   let delayMs = 15000;
   const seen = new Set<string>();
@@ -52,7 +54,7 @@ function options() {
     else throw new EvalSetupError('Unknown eval option or invalid value.');
   }
   if (!set) throw new EvalSetupError('--set dev|holdout is required.');
-  return { set, delayMs };
+  return { set, delayMs, provider: overrides.provider, model: overrides.model };
 }
 
 type EvalCase = {
@@ -76,7 +78,7 @@ try {
   // Agent/extractor/tool logs can contain case identifiers or generated text.
   // Silence all shared application logging for the entire holdout run.
   if (args.set === 'holdout') logger.level = 'silent';
-  const llmConfig = getLlmConfig();
+  const llmConfig = providerSettings(args);
   const root = new URL('../../evals/', import.meta.url);
   const directory = new URL(`${args.set}/`, root);
   const cases = parseEvalData(
@@ -101,7 +103,7 @@ try {
   const seeded = await seedTestSet(cases);
   const selected = seeded.filter((item) => labels.has(item.id));
   const skipped = seeded.length - selected.length;
-  const llm = new OpenAiCompatibleClient();
+  const llm = createLlmClient(args);
   const results: EvalCase[] = [];
   for (const [index, item] of selected.entries()) {
     if (index > 0) await delay(args.delayMs);
@@ -224,7 +226,8 @@ try {
     llmFailures: results.filter(
       (row) =>
         row.run.error?.startsWith('Extraction failed:') ||
-        row.run.error === 'The LLM call failed.',
+        row.run.error === 'The LLM call failed.' ||
+        row.run.error === 'LLM_BUDGET_REACHED',
     ).length,
     retries: results.reduce((sum, row) => sum + row.run.retries, 0),
     repairs: results.reduce((sum, row) => sum + row.run.repairs, 0),
@@ -238,8 +241,15 @@ try {
       ? Math.round(results.reduce((sum, row) => sum + row.elapsedMs, 0) / count)
       : 0,
     slowestLatencyMs: Math.max(0, ...results.map((row) => row.elapsedMs)),
-    model: llmConfig.LLM_MODEL,
-    reasoningEffort: llmConfig.LLM_REASONING_EFFORT ?? 'default',
+    provider: llmConfig.provider,
+    model: llmConfig.model,
+    totalCostMicroUsd: results.reduce(
+      (sum, row) => sum + row.run.costMicroUsd,
+      0,
+    ),
+    reasoningEffort: llmConfig.reasoningEffort,
+    temperatureSet: llmConfig.temperatureSet,
+    temperature: llmConfig.temperature,
   };
   const accuracy = (correct: number) =>
     `${String(correct)}/${String(count)} (${(count ? (correct * 100) / count : 0).toFixed(1)}%)`;
@@ -267,6 +277,9 @@ try {
     `Time per complaint: average ${String(summary.averageLatencyMs)} ms, slowest ${String(summary.slowestLatencyMs)} ms`,
   );
   console.log(
+    `Provider: ${summary.provider}; cost: $${(summary.totalCostMicroUsd / 1_000_000).toFixed(6)}`,
+  );
+  console.log(
     `Model: ${summary.model}; reasoning effort: ${summary.reasoningEffort}`,
   );
 
@@ -286,8 +299,11 @@ try {
         finishedAt: new Date().toISOString(),
         config: {
           set: args.set,
+          provider: summary.provider,
           model: summary.model,
           reasoningEffort: summary.reasoningEffort,
+          temperatureSet: summary.temperatureSet,
+          temperature: summary.temperature,
           guard: true,
           spacingMs: args.delayMs,
           approvalThresholdCents: config.APPROVAL_THRESHOLD_CENTS,

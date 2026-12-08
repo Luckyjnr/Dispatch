@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm';
 import { extractComplaint } from '../agent/extract.js';
 import { closeDb, db } from '../db/client.js';
 import { complaints } from '../db/schema.js';
-import { OpenAiCompatibleClient } from '../llm/client.js';
+import { meterExtractionClient } from '../llm/meter-extraction.js';
+import { createLlmClient } from '../llm/factory.js';
 
 try {
   const number = Number(process.argv[2]);
@@ -19,7 +20,7 @@ try {
   console.log(complaint.body);
   const result = await extractComplaint(
     complaint.body,
-    new OpenAiCompatibleClient(),
+    meterExtractionClient(complaint.id, createLlmClient()),
   );
   if (result.ok) {
     console.log(JSON.stringify(result.facts, null, 2));

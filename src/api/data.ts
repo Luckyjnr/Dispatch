@@ -21,6 +21,7 @@ import {
 import { activityActions, describeActivity } from './activity.js';
 import { plainRefundReason } from '../../shared/problem-labels.js';
 import { ApiError } from './errors.js';
+import { modelSpendToday } from '../llm/budget.js';
 
 function integer(value: string | number | null | undefined) {
   const result = Number(value ?? 0);
@@ -71,6 +72,7 @@ export async function dashboardSummary() {
   }
   return {
     handledToday: integer(handled?.count),
+    modelSpendTodayMicroUsd: await modelSpendToday(),
     paid: await total(['succeeded']),
     approved: await total(['approved']),
     waiting: await total(['pending_approval']),

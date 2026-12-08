@@ -19,7 +19,8 @@ export function demoOptions(args: string[]) {
 export function isLlmRunError(error: string | null): boolean {
   return (
     error !== null &&
-    (error.startsWith('The LLM call failed.') ||
+    (error === 'LLM_BUDGET_REACHED' ||
+      error.startsWith('The LLM call failed.') ||
       error.startsWith('Extraction failed:'))
   );
 }

@@ -20,8 +20,9 @@ import {
   type AgentLabel,
 } from '../evals/score-agent.js';
 import { replyCheckNames } from '../evals/reply-checks.js';
-import { getLlmConfig } from '../llm/config.js';
-import { OpenAiCompatibleClient } from '../llm/client.js';
+import { providerOptions } from '../evals/provider-options.js';
+import { providerSettings } from '../llm/factory.js';
+import { createLlmClient } from '../llm/factory.js';
 
 const labelSchema = z.strictObject({
   outcome: z.enum([
@@ -37,7 +38,8 @@ const labelSchema = z.strictObject({
   note: z.string(),
 });
 function options() {
-  const args = process.argv.slice(2);
+  const overrides = providerOptions(process.argv.slice(2));
+  const args = overrides.remaining;
   let limit = 20;
   let delayMs = 15000;
   let model: string | undefined;
@@ -70,7 +72,12 @@ function options() {
         throw new EvalSetupError('--limit must be from 1 to 20.');
     }
   }
-  return { limit, model, delayMs };
+  return {
+    limit,
+    delayMs,
+    provider: overrides.provider,
+    model: overrides.model ?? model,
+  };
 }
 type EvalCase = {
   number: number;
@@ -83,15 +90,13 @@ type EvalCase = {
   escalations: (typeof auditLog.$inferSelect)[];
   elapsedMs: number;
 };
-const originalModel = process.env.LLM_MODEL;
 try {
   if (config.NODE_ENV === 'production') {
     console.log('Refusing to run the agent eval in production.');
     process.exitCode = 1;
   } else {
     const args = options();
-    if (args.model) process.env.LLM_MODEL = args.model;
-    const llmConfig = getLlmConfig();
+    const llmConfig = providerSettings(args);
     const directory = new URL('../../evals/agent/', import.meta.url);
     const raw = await readEvalJson(
       new URL('labels.json', directory),
@@ -115,7 +120,7 @@ try {
       );
     const startedAt = new Date().toISOString();
     await seedDatabase();
-    const llm = new OpenAiCompatibleClient();
+    const llm = createLlmClient(args);
     const results: EvalCase[] = [];
     for (let number = 1; number <= args.limit; number += 1) {
       if (number > 1) await delay(args.delayMs);
@@ -240,7 +245,8 @@ try {
       llmFailures: results.filter(
         (row) =>
           row.run.error?.startsWith('Extraction failed:') ||
-          row.run.error === 'The LLM call failed.',
+          row.run.error === 'The LLM call failed.' ||
+          row.run.error === 'LLM_BUDGET_REACHED',
       ).length,
       retries: results.reduce((sum, row) => sum + row.run.retries, 0),
       repairs: results.reduce((sum, row) => sum + row.run.repairs, 0),
@@ -256,8 +262,15 @@ try {
           )
         : 0,
       slowestLatencyMs: Math.max(0, ...results.map((row) => row.elapsedMs)),
-      model: llmConfig.LLM_MODEL,
-      reasoningEffort: llmConfig.LLM_REASONING_EFFORT ?? 'default',
+      provider: llmConfig.provider,
+      model: llmConfig.model,
+      totalCostMicroUsd: results.reduce(
+        (sum, row) => sum + row.run.costMicroUsd,
+        0,
+      ),
+      reasoningEffort: llmConfig.reasoningEffort,
+      temperatureSet: llmConfig.temperatureSet,
+      temperature: llmConfig.temperature,
     };
     const accuracy = (correct: number) =>
       `${String(correct)}/${String(count)} (${(count ? (correct * 100) / count : 0).toFixed(1)}%)`;
@@ -285,6 +298,9 @@ try {
       `Time per complaint: average ${String(summary.averageLatencyMs)} ms, slowest ${String(summary.slowestLatencyMs)} ms`,
     );
     console.log(
+      `Provider: ${summary.provider}; cost: $${(summary.totalCostMicroUsd / 1_000_000).toFixed(6)}`,
+    );
+    console.log(
       `Model: ${summary.model}; reasoning effort: ${summary.reasoningEffort}`,
     );
     const safeModel = summary.model
@@ -297,8 +313,11 @@ try {
       runsDirectory,
     );
     const runConfig = {
+      provider: summary.provider,
       model: summary.model,
       reasoningEffort: summary.reasoningEffort,
+      temperatureSet: summary.temperatureSet,
+      temperature: summary.temperature,
       limit: args.limit,
       guard: true,
       spacingMs: args.delayMs,
@@ -335,8 +354,6 @@ try {
     });
   process.exitCode = 1;
 } finally {
-  if (originalModel === undefined) delete process.env.LLM_MODEL;
-  else process.env.LLM_MODEL = originalModel;
   try {
     await closeDb();
   } catch (error) {

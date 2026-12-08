@@ -387,3 +387,21 @@ test('builder can own 429 retries without multiplying the client retry budget', 
   expect(delay).not.toHaveBeenCalled();
   expect(mocks.complete).toHaveBeenCalledTimes(1);
 });
+
+test('a budget failure wrapped by the SDK keeps its code and is not rate-limit retried', async () => {
+  vi.stubEnv('LLM_BASE_URL', 'https://example.invalid/v1');
+  vi.stubEnv('LLM_API_KEY', 'fake-test-key');
+  vi.stubEnv('LLM_MODEL', 'fake-model');
+  const actual = await vi.importActual<typeof import('openai')>('openai');
+  const { LlmBudgetError } = await import('../src/llm/provider.js');
+  const budget = new LlmBudgetError();
+  mocks.complete.mockRejectedValueOnce(
+    new actual.APIConnectionError({ cause: budget }),
+  );
+  const { OpenAiCompatibleClient } = await import('../src/llm/client.js');
+  await expect(new OpenAiCompatibleClient().completeJson(input)).rejects.toBe(
+    budget,
+  );
+  expect(mocks.complete).toHaveBeenCalledTimes(1);
+  expect(delay).not.toHaveBeenCalled();
+});

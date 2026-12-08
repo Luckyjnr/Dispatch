@@ -23,3 +23,11 @@ The worker runs reconciliation, approved payouts, email delivery and Slack deliv
 For a worker outside Docker, run `pnpm build:server` then `pnpm worker:start`. `pnpm db:up` starts only Postgres and Mailpit.
 
 Images never include `.env`, holdout data, Git history or host dependencies. The backend runs compiled JavaScript with production dependencies; the web uses Next.js standalone output. Both run as a non-root user. Google fonts are fetched during the web build, so building requires network access. The dashboard shows no hidden-set summary in Docker because holdout artifacts are excluded.
+
+## LLM providers and spend
+
+`LLM_PROVIDER=groq` keeps the existing OpenAI-compatible configuration. For Anthropic, set `LLM_PROVIDER=anthropic` and enter `ANTHROPIC_API_KEY` in `.env`; Groq credentials are not needed for that path. `ANTHROPIC_MODEL` defaults to `claude-haiku-5-5`. Newer Anthropic models reject a temperature setting, so it is omitted; Groq keeps temperature zero. Anthropic uses native tools with thinking disabled, a 1,024-token output limit and at most three HTTP attempts. Rate-limit/overload retries respect `retry-after` up to `LLM_MAX_RETRY_WAIT_SECONDS` (default 60).
+
+Prices are in `src/llm/cost.ts`, in integer micro-USD. Agent calls and standalone complaint extraction record usage as responses arrive, including output that later fails validation. `LLM_DAILY_BUDGET_CENTS` defaults to 50; calls stop once recorded spend for the Lagos day reaches the limit. An in-flight call can cross that limit, and concurrent calls already admitted can finish. Unknown paid models are refused until a price is added. Provider errors without usage cannot supply an exact charge, so these totals are estimates, not a replacement for the provider's billing limits.
+
+`eval:agent`, `eval:extract` and `eval:testset` accept `--provider groq|anthropic` and `--model <id>`. Saved results include provider, model, token totals, cost in micro-USD, and `temperatureSet` plus the temperature value (null for Anthropic). Overrides apply only to that invocation. No provider credentials are passed to the web container.

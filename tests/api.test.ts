@@ -275,6 +275,7 @@ test('summary uses seeded amounts and latest run per complaint; fake LLM uses no
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     handledToday: 1,
+    modelSpendTodayMicroUsd: 0,
     paid: { cents: 6000, count: 1 },
     approved: { cents: 0, count: 0 },
     waiting: { cents: refund.amount, count: 1 },

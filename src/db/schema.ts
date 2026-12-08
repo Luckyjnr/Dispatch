@@ -214,7 +214,9 @@ export const agentRuns = pgTable(
   {
     id: uuid('id').notNull().defaultRandom(),
     complaintId: uuid('complaint_id').notNull(),
+    provider: text('provider').notNull().default('groq'),
     model: text('model'),
+    costMicroUsd: integer('cost_micro_usd').notNull().default(0),
     outcome: text('outcome'),
     finalReply: text('final_reply'),
     facts: jsonb('facts'),
@@ -238,6 +240,7 @@ export const agentRuns = pgTable(
       columns: [table.complaintId],
       foreignColumns: [complaints.id],
     }),
+    check('agent_runs_cost_nonnegative', sql`${table.costMicroUsd} >= 0`),
     index('agent_runs_complaint_id_idx').on(table.complaintId),
   ],
 );

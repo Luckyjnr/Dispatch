@@ -1,4 +1,7 @@
 import OpenAI from 'openai';
+import Anthropic from '@anthropic-ai/sdk';
+import { InvalidStructuredOutputError } from '../llm/provider.js';
+import { LlmBudgetError } from '../llm/budget.js';
 import { logger } from '../lib/logger.js';
 import type { LlmClient } from '../llm/client.js';
 import {
@@ -18,6 +21,16 @@ export type ExtractionErrorDetail = {
 };
 
 export function errorDetail(error: unknown): ExtractionErrorDetail {
+  if (error instanceof LlmBudgetError) return { code: error.code };
+  if (error instanceof Anthropic.APIError) {
+    const status: unknown = error.status;
+    const requestId: unknown = error.requestID;
+    return {
+      ...(typeof status === 'number' ? { status } : {}),
+      ...(typeof requestId === 'string' ? { request_id: requestId } : {}),
+      errorClass: error.constructor.name,
+    };
+  }
   if (!(error instanceof OpenAI.APIError)) return {};
   const status: unknown = error.status;
   return {
@@ -73,11 +86,17 @@ export async function extractComplaint(
       detail = errorDetail(error);
       const err = { ...detail };
       logger.error({ err, attempts }, 'Complaint extraction call failed');
-      reason = 'llm_error';
+      reason =
+        error instanceof InvalidStructuredOutputError
+          ? 'invalid_output'
+          : 'llm_error';
+      if (error instanceof LlmBudgetError)
+        return { ok: false, reason, attempts, detail };
       continue;
     }
     try {
-      const parsed: unknown = JSON.parse(response.text);
+      const parsed: unknown =
+        'json' in response ? response.json : JSON.parse(response.text);
       const facts = complaintFactsSchema.parse(parsed);
       if (facts.refundScope !== 'specific_amount')
         facts.amountRequestedCents = null;
