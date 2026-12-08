@@ -46,6 +46,11 @@ vi.mock('../src/db/client.js', () => ({
     }),
   },
 }));
+vi.mock('../src/llm/ledger.js', () => ({
+  withLlmContext: <T>(_context: unknown, call: () => T) => call(),
+  llmCallTotals: () =>
+    Promise.resolve({ input: 0, output: 0, costMicroUsd: 0 }),
+}));
 vi.mock('../src/llm/config.js', () => ({
   getLlmConfig: () => ({
     LLM_MODEL: 'fake',

@@ -13,10 +13,13 @@ import {
 } from '../src/llm/anthropic.js';
 import { config } from '../src/config/env.js';
 import { costMicroUsd } from '../src/llm/cost.js';
+import { withLlmContext, llmCallTotals } from '../src/llm/ledger.js';
+import { logger } from '../src/lib/logger.js';
 import { modelSpendToday } from '../src/llm/budget.js';
 import { runAgent } from '../src/agent/run-agent.js';
 import {
   agentRuns,
+  llmCalls,
   complaints,
   customers,
   orders,
@@ -176,10 +179,7 @@ test('prices use integer micro-USD, rounding upward, and unknown paid models fai
 });
 test('budget reached makes no model calls and escalates with its code', async () => {
   const id = await fixture();
-  await testDb.insert(agentRuns).values({
-    complaintId: id,
-    costMicroUsd: config.LLM_DAILY_BUDGET_CENTS * 10000,
-  });
+  await spend(config.LLM_DAILY_BUDGET_CENTS * 10000);
   const fake = new FakeLlm([JSON.stringify(facts)]);
   const result = await runAgent(id, fake);
   expect(result.outcome).toBe('escalated');
@@ -269,12 +269,13 @@ test.each([429, 529])(
     expect(wait.mock.calls).toEqual([[2000], [2000]]);
   },
 );
-test('today spend uses Lagos boundaries', async () => {
+test('today spend uses the ledger rather than agent run totals', async () => {
   const id = await fixture();
-  await testDb.insert(agentRuns).values([
-    { complaintId: id, costMicroUsd: 10 },
-    { complaintId: id, costMicroUsd: 999, createdAt: new Date('2000-01-01') },
-  ]);
+  await testDb
+    .insert(agentRuns)
+    .values({ complaintId: id, costMicroUsd: 999999 });
+  await spend(10);
+  await spend(999, new Date('2000-01-01'));
   expect(await modelSpendToday()).toBe(10);
 });
 test('eval overrides validate provider and model without changing environment', () => {
@@ -318,16 +319,20 @@ test('standalone extraction records every response and reaches the same daily bu
   };
   await client.completeJson(input);
   await client.completeJson(input);
-  expect(await testDb.select().from(agentRuns)).toMatchObject([
-    {
-      provider: 'anthropic',
-      costMicroUsd: 140,
-      inputTokens: 400,
-      outputTokens: 200,
-    },
-  ]);
+  const rows = await testDb.select().from(llmCalls);
+  expect(rows).toHaveLength(2);
+  expect(
+    rows.every(
+      (row) =>
+        row.provider === 'anthropic' &&
+        row.costMicroUsd === 70 &&
+        row.inputTokens === 200 &&
+        row.outputTokens === 100,
+    ),
+  ).toBe(true);
+  expect(await testDb.select().from(agentRuns)).toHaveLength(0);
   await testDb
-    .update(agentRuns)
+    .update(llmCalls)
     .set({ costMicroUsd: config.LLM_DAILY_BUDGET_CENTS * 10000 });
   await expect(client.completeJson(input)).rejects.toMatchObject({
     code: 'LLM_BUDGET_REACHED',
@@ -337,10 +342,7 @@ test('standalone extraction records every response and reaches the same daily bu
 
 test('spend from extraction is visible before the next chat call in the same run', async () => {
   const id = await fixture();
-  await testDb.insert(agentRuns).values({
-    complaintId: id,
-    costMicroUsd: config.LLM_DAILY_BUDGET_CENTS * 10000 - 70,
-  });
+  await spend(config.LLM_DAILY_BUDGET_CENTS * 10000 - 70);
   const transport = vi
     .fn<(input: MessageCreateParamsNonStreaming) => Promise<Message>>()
     .mockResolvedValue(tool('complaint_facts', facts));
@@ -356,4 +358,128 @@ test('spend from extraction is visible before the next chat call in the same run
     )[0],
   ).toMatchObject({ error: 'LLM_BUDGET_REACHED', costMicroUsd: 70 });
   expect(await testDb.select().from(refunds)).toHaveLength(0);
+});
+
+async function spend(amount: number, createdAt = new Date()) {
+  await testDb.insert(llmCalls).values({
+    provider: 'anthropic',
+    model: 'claude-haiku-5-5',
+    purpose: 'eval',
+    inputTokens: 0,
+    outputTokens: 0,
+    costMicroUsd: amount,
+    createdAt,
+  });
+}
+test('a different response model is logged once and priced by the requested model', async () => {
+  const transport = vi
+    .fn<(input: MessageCreateParamsNonStreaming) => Promise<Message>>()
+    .mockResolvedValue({
+      ...response([{ type: 'text', text: 'Hello', citations: null }]),
+      model: 'unrecognised-returned-model',
+    });
+  const info = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+  try {
+    const result = await new AnthropicClient({
+      model: 'claude-sonnet-5-5',
+      transport,
+    }).chatWithTools({
+      messages: [{ role: 'user', content: 'Hello' }],
+      tools: [],
+    });
+    expect(result).toMatchObject({
+      model: 'claude-sonnet-5-5',
+      costMicroUsd: 1400,
+    });
+    expect(info).toHaveBeenCalledExactlyOnceWith({
+      requestedModel: 'claude-sonnet-5-5',
+      responseModel: 'unrecognised-returned-model',
+    });
+    expect(await testDb.select().from(llmCalls)).toMatchObject([
+      {
+        provider: 'anthropic',
+        model: 'claude-sonnet-5-5',
+        costMicroUsd: 1400,
+        agentRunId: null,
+      },
+    ]);
+  } finally {
+    info.mockRestore();
+  }
+});
+test('an eval call without an agent run is recorded, scoped and budgeted', async () => {
+  const transport = vi
+    .fn<(input: MessageCreateParamsNonStreaming) => Promise<Message>>()
+    .mockResolvedValue(tool('facts', facts));
+  const callIds: string[] = [];
+  const client = new AnthropicClient({ transport });
+  await withLlmContext({ purpose: 'eval', callIds }, () =>
+    client.completeJson({
+      system: 'Facts',
+      user: 'Damaged',
+      schemaName: 'facts',
+      jsonSchema: { type: 'object' },
+    }),
+  );
+  expect(await testDb.select().from(agentRuns)).toHaveLength(0);
+  expect(await testDb.select().from(llmCalls)).toMatchObject([
+    { purpose: 'eval', agentRunId: null, costMicroUsd: 70 },
+  ]);
+  expect(await llmCallTotals(callIds)).toEqual({
+    input: 200,
+    output: 100,
+    costMicroUsd: 70,
+  });
+  expect(await modelSpendToday()).toBe(70);
+  await spend(999);
+  expect(await llmCallTotals(callIds)).toEqual({
+    input: 200,
+    output: 100,
+    costMicroUsd: 70,
+  });
+  expect(await modelSpendToday()).toBe(1069);
+});
+test('missing structured output is recorded before parsing fails', async () => {
+  const transport = vi
+    .fn<(input: MessageCreateParamsNonStreaming) => Promise<Message>>()
+    .mockResolvedValue(
+      response([{ type: 'text', text: 'not a tool', citations: null }]),
+    );
+  await expect(
+    new AnthropicClient({ transport }).completeJson({
+      system: 'Facts',
+      user: 'Damaged',
+      schemaName: 'facts',
+      jsonSchema: { type: 'object' },
+    }),
+  ).rejects.toMatchObject({ code: 'LLM_INVALID_OUTPUT' });
+  expect(await testDb.select().from(llmCalls)).toMatchObject([
+    { costMicroUsd: 70, inputTokens: 200, outputTokens: 100 },
+  ]);
+});
+
+test('reseeding preserves paid calls and detaches deleted agent run links', async () => {
+  const id = await fixture();
+  const [run] = await testDb
+    .insert(agentRuns)
+    .values({ complaintId: id })
+    .returning();
+  if (!run) throw new Error('Expected a run.');
+  await testDb
+    .insert(llmCalls)
+    .values({
+      provider: 'anthropic',
+      model: 'claude-haiku-5-5',
+      inputTokens: 200,
+      outputTokens: 100,
+      costMicroUsd: 70,
+      purpose: 'agent',
+      agentRunId: run.id,
+    });
+  const { seedDatabase } = await import('../src/db/seed.js');
+  await seedDatabase();
+  expect(await testDb.select().from(llmCalls)).toMatchObject([
+    { costMicroUsd: 70, agentRunId: null },
+  ]);
+  expect(await modelSpendToday()).toBe(70);
 });

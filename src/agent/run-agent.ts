@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { eq } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { assertDailyBudget, LlmBudgetError } from '../llm/budget.js';
+import { withAgentRun } from '../llm/ledger.js';
 import { costMicroUsd } from '../llm/cost.js';
 import { InvalidStructuredOutputError } from '../llm/provider.js';
 import { db } from '../db/client.js';
@@ -89,12 +90,15 @@ export async function runAgent(
 
   async function addUsage(response: {
     model: string;
+    costMicroUsd?: number;
     usage: { inputTokens: number; outputTokens: number } | null;
   }) {
     model = response.model;
     inputTokens += response.usage?.inputTokens ?? 0;
     outputTokens += response.usage?.outputTokens ?? 0;
-    cost += costMicroUsd(provider, response.model, response.usage);
+    cost +=
+      response.costMicroUsd ??
+      costMicroUsd(provider, llm.model ?? response.model, response.usage);
     await db
       .update(agentRuns)
       .set({ model, inputTokens, outputTokens, costMicroUsd: cost })
@@ -104,7 +108,7 @@ export async function runAgent(
     async completeJson(input) {
       await assertDailyBudget();
       try {
-        const result = await llm.completeJson(input);
+        const result = await withAgentRun(runId, () => llm.completeJson(input));
         await addUsage(result);
         return result;
       } catch (error) {
@@ -116,7 +120,9 @@ export async function runAgent(
     async chatWithTools(input) {
       try {
         await assertDailyBudget();
-        const result = await llm.chatWithTools(input);
+        const result = await withAgentRun(runId, () =>
+          llm.chatWithTools(input),
+        );
         await addUsage(result);
         return result;
       } catch (failure) {

@@ -1,7 +1,7 @@
+import { resetDemoTables } from './reset-demo.js';
 import { hashPassword } from '../auth/passwords.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sql } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { logger } from '../lib/logger.js';
 import { closeDb, db } from './client.js';
@@ -210,10 +210,8 @@ export async function seedDatabase(): Promise<void> {
   const viewerHash = await hashPassword('dispatch-demo');
   await db.transaction(async (tx) => {
     // Explicit table list avoids clearing migration history or unrelated tables.
-    // TRUNCATE and inserts roll back together if any seed operation fails.
-    await tx.execute(
-      sql`TRUNCATE TABLE slack_notifications, emails, sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
-    );
+    // Reset and inserts roll back together if any seed operation fails.
+    await resetDemoTables(tx);
     await tx.insert(users).values([
       { email: config.ADMIN_EMAIL, passwordHash: adminHash, role: 'admin' },
       {

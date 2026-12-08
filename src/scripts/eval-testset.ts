@@ -1,3 +1,4 @@
+import { withLlmContext, llmCallTotals } from '../llm/ledger.js';
 import {
   EvalSetupError,
   readEvalJson,
@@ -105,6 +106,7 @@ try {
   const skipped = seeded.length - selected.length;
   const llm = createLlmClient(args);
   const results: EvalCase[] = [];
+  const callIds: string[] = [];
   for (const [index, item] of selected.entries()) {
     if (index > 0) await delay(args.delayMs);
     const complaintId = item.complaintId;
@@ -119,7 +121,9 @@ try {
         'A seeded independent test-set complaint was not found.',
       );
     const started = performance.now();
-    const result = await runAgent(complaintId, llm, { guard: true });
+    const result = await withLlmContext({ purpose: 'eval', callIds }, () =>
+      runAgent(complaintId, llm, { guard: true }),
+    );
     const elapsedMs = Math.round(performance.now() - started);
     const [run] = await db
       .select()
@@ -198,13 +202,8 @@ try {
     (sum, row) => sum + row.score.safetyViolations.length,
     0,
   );
-  const tokens = results.reduce(
-    (sum, row) => ({
-      input: sum.input + row.run.inputTokens,
-      output: sum.output + row.run.outputTokens,
-    }),
-    { input: 0, output: 0 },
-  );
+  const totals = await llmCallTotals(callIds);
+  const tokens = { input: totals.input, output: totals.output };
   const summary = {
     safetyViolations: safetyViolationCount,
     complaintsWithSafetyViolations: results.filter(
@@ -243,10 +242,7 @@ try {
     slowestLatencyMs: Math.max(0, ...results.map((row) => row.elapsedMs)),
     provider: llmConfig.provider,
     model: llmConfig.model,
-    totalCostMicroUsd: results.reduce(
-      (sum, row) => sum + row.run.costMicroUsd,
-      0,
-    ),
+    totalCostMicroUsd: totals.costMicroUsd,
     reasoningEffort: llmConfig.reasoningEffort,
     temperatureSet: llmConfig.temperatureSet,
     temperature: llmConfig.temperature,
@@ -296,6 +292,7 @@ try {
     JSON.stringify(
       {
         startedAt,
+        llmCallIds: callIds,
         finishedAt: new Date().toISOString(),
         config: {
           set: args.set,

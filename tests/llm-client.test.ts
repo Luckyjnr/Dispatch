@@ -3,6 +3,22 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { AssistantMessage } from '../src/llm/client.js';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
+vi.mock('../src/llm/budget.js', () => ({
+  assertDailyBudget: vi.fn(() => Promise.resolve()),
+}));
+vi.mock('../src/llm/ledger.js', () => ({
+  recordLlmCall: vi.fn(
+    (input: {
+      requestedModel: string;
+      usage: { inputTokens: number; outputTokens: number } | null;
+    }) =>
+      Promise.resolve({
+        model: input.requestedModel,
+        usage: input.usage,
+        costMicroUsd: 0,
+      }),
+  ),
+}));
 // Keep these mocked-client tests independent of local .env settings.
 vi.mock('node:process', async (importOriginal) => ({
   ...(await importOriginal<typeof import('node:process')>()),
@@ -117,7 +133,7 @@ test('SDK adapter sends strict schema and returns raw text and usage', async () 
   });
   expect(result).toMatchObject({
     text: '{raw text}',
-    model: 'fake-model-version',
+    model: 'fake-model',
     usage: { inputTokens: 12, outputTokens: 34 },
   });
   expect(result.latencyMs).toBeGreaterThanOrEqual(0);

@@ -18,6 +18,7 @@ export interface LlmClient {
     message: AssistantMessage;
     model: string;
     usage: { inputTokens: number; outputTokens: number } | null;
+    costMicroUsd?: number;
     latencyMs: number;
   }>;
   completeJson(input: {
@@ -31,6 +32,7 @@ export interface LlmClient {
     json?: unknown;
     model: string;
     usage: { inputTokens: number; outputTokens: number } | null;
+    costMicroUsd?: number;
     latencyMs: number;
   }>;
 }
@@ -50,6 +52,7 @@ export class InvalidStructuredOutputError extends Error {
   constructor(
     readonly response: {
       model: string;
+      costMicroUsd?: number;
       usage: { inputTokens: number; outputTokens: number } | null;
     },
   ) {

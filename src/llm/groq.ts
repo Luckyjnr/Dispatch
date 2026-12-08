@@ -5,6 +5,8 @@ import type {
 } from 'openai/resources/chat/completions';
 import { performance } from 'node:perf_hooks';
 import OpenAI from 'openai';
+import { assertDailyBudget } from './budget.js';
+import { recordLlmCall } from './ledger.js';
 import { getLlmConfig } from './config.js';
 
 import { LlmBudgetError, type LlmClient } from './provider.js';
@@ -35,6 +37,7 @@ export class GroqClient implements LlmClient {
       // Let our bounded retry-after policy own 429s. Keep SDK retries for
       // connection errors and server failures without multiplying 429 retries.
       fetch: async (url, init) => {
+        await assertDailyBudget();
         await this.options.beforeCall?.();
         const response = await fetch(url, init);
         if (response.status !== 429) return response;
@@ -48,6 +51,7 @@ export class GroqClient implements LlmClient {
       },
     });
     try {
+      await assertDailyBudget();
       await this.options.beforeCall?.();
       return await this.sdk.chat.completions.create(params);
     } catch (error) {
@@ -76,6 +80,7 @@ export class GroqClient implements LlmClient {
         throw error;
       const seconds = hasUsableHeader ? parsedSeconds : 20;
       await delay(seconds * 1000);
+      await assertDailyBudget();
       await this.options.beforeCall?.();
       return this.sdk.chat.completions.create(params);
     }
@@ -107,6 +112,18 @@ export class GroqClient implements LlmClient {
         },
       },
     });
+    const metadata = await recordLlmCall({
+      provider: this.provider,
+      requestedModel: input.model ?? this.model,
+      responseModel: response.model,
+      purpose: 'extract',
+      usage: response.usage
+        ? {
+            inputTokens: response.usage.prompt_tokens,
+            outputTokens: response.usage.completion_tokens,
+          }
+        : null,
+    });
     const text = response.choices[0]?.message.content ?? '';
     let json: unknown;
     try {
@@ -120,13 +137,7 @@ export class GroqClient implements LlmClient {
     return {
       json,
       text,
-      model: response.model,
-      usage: response.usage
-        ? {
-            inputTokens: response.usage.prompt_tokens,
-            outputTokens: response.usage.completion_tokens,
-          }
-        : null,
+      ...metadata,
       latencyMs: Math.round(performance.now() - started),
     };
   }
@@ -147,17 +158,23 @@ export class GroqClient implements LlmClient {
         ? { reasoning_effort: config.LLM_REASONING_EFFORT }
         : {}),
     });
-    const message = response.choices[0]?.message;
-    if (!message) throw new Error('The LLM returned no assistant message.');
-    return {
-      message,
-      model: response.model,
+    const metadata = await recordLlmCall({
+      provider: this.provider,
+      requestedModel: this.model,
+      responseModel: response.model,
+      purpose: 'agent',
       usage: response.usage
         ? {
             inputTokens: response.usage.prompt_tokens,
             outputTokens: response.usage.completion_tokens,
           }
         : null,
+    });
+    const message = response.choices[0]?.message;
+    if (!message) throw new Error('The LLM returned no assistant message.');
+    return {
+      message,
+      ...metadata,
       latencyMs: Math.round(performance.now() - started),
     };
   }

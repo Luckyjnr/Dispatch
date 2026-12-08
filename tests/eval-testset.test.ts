@@ -79,15 +79,27 @@ vi.mock('../src/agent/run-agent.js', () => ({
         complaintId,
         outcome: 'escalated',
         finalReply: 'A member of our team will review your message.',
-        inputTokens: 10,
-        outputTokens: 5,
+        inputTokens: 999,
+        outputTokens: 999,
         error: 'The LLM call failed.',
         retries: 1,
         repairs: 1,
         usedFallbackReply: true,
       })
       .returning();
-    return { runId: run?.id };
+    if (!run) throw new Error('Expected a fixture run.');
+    const { recordLlmCall, withAgentRun } =
+      await import('../src/llm/ledger.js');
+    await withAgentRun(run.id, () =>
+      recordLlmCall({
+        provider: 'groq',
+        requestedModel: 'fake-model',
+        responseModel: 'fake-model',
+        purpose: 'agent',
+        usage: { inputTokens: 10, outputTokens: 5 },
+      }),
+    );
+    return { runId: run.id };
   }),
 }));
 

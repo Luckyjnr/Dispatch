@@ -7,6 +7,8 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import { config } from '../config/env.js';
 import { logger } from '../lib/logger.js';
+import { assertDailyBudget } from './budget.js';
+import { recordLlmCall } from './ledger.js';
 import { costMicroUsd } from './cost.js';
 import {
   InvalidStructuredOutputError,
@@ -104,21 +106,37 @@ export class AnthropicClient implements LlmProvider {
   ) {
     this.model = options.model ?? config.ANTHROPIC_MODEL;
   }
-  private async call(input: Request) {
+  private async call(input: Request, purpose: 'agent' | 'extract') {
     // Unknown paid models fail closed instead of silently costing zero.
     costMicroUsd('anthropic', input.model, null);
     for (let attempt = 0; ; attempt += 1) {
+      await assertDailyBudget();
       await this.options.beforeCall?.();
       try {
-        if (this.options.transport) return await this.options.transport(input);
-        if (!config.ANTHROPIC_API_KEY)
-          throw new Error('ANTHROPIC_API_KEY is required.');
-        this.sdk ??= new Anthropic({
-          apiKey: config.ANTHROPIC_API_KEY,
-          timeout: 30000,
-          maxRetries: 0,
+        let response: Message;
+        if (this.options.transport)
+          response = await this.options.transport(input);
+        else {
+          if (!config.ANTHROPIC_API_KEY)
+            throw new Error('ANTHROPIC_API_KEY is required.');
+          this.sdk ??= new Anthropic({
+            apiKey: config.ANTHROPIC_API_KEY,
+            timeout: 30000,
+            maxRetries: 0,
+          });
+          response = await this.sdk.messages.create(input);
+        }
+        const metadata = await recordLlmCall({
+          provider: this.provider,
+          requestedModel: input.model,
+          responseModel: response.model,
+          purpose,
+          usage: {
+            inputTokens: response.usage.input_tokens,
+            outputTokens: response.usage.output_tokens,
+          },
         });
-        return await this.sdk.messages.create(input);
+        return { response, metadata };
       } catch (error) {
         const status: unknown =
           error instanceof Anthropic.APIError ? error.status : undefined;
@@ -162,68 +180,72 @@ export class AnthropicClient implements LlmProvider {
       }
     }
   }
-  private metadata(response: Message, start: number) {
-    return {
-      model: response.model,
-      usage: {
-        inputTokens: response.usage.input_tokens,
-        outputTokens: response.usage.output_tokens,
-      },
-      latencyMs: Math.round(performance.now() - start),
-    };
-  }
   async chatWithTools(input: Parameters<LlmClient['chatWithTools']>[0]) {
     const start = performance.now();
-    const response = await this.call({
-      model: this.model,
-      // Haiku/Sonnet 5.5 reject temperature; omit it and use native defaults.
-      thinking: { type: 'disabled' },
-      max_tokens: 1024,
-      ...anthropicConversation(input.messages),
-      tools: input.tools.map((tool) => {
-        if (tool.type !== 'function')
-          throw new Error('Only function tools are supported.');
-        return {
-          name: tool.function.name,
-          strict: true,
-          description: tool.function.description,
-          input_schema: {
-            ...tool.function.parameters,
-            type: 'object' as const,
-          },
-        };
-      }),
-      tool_choice: { type: 'auto', disable_parallel_tool_use: true },
-    });
-    const metadata = this.metadata(response, start);
+    const recorded = await this.call(
+      {
+        model: this.model,
+        // Haiku/Sonnet 5.5 reject temperature; omit it and use native defaults.
+        thinking: { type: 'disabled' },
+        max_tokens: 1024,
+        ...anthropicConversation(input.messages),
+        tools: input.tools.map((tool) => {
+          if (tool.type !== 'function')
+            throw new Error('Only function tools are supported.');
+          return {
+            name: tool.function.name,
+            strict: true,
+            description: tool.function.description,
+            input_schema: {
+              ...tool.function.parameters,
+              type: 'object' as const,
+            },
+          };
+        }),
+        tool_choice: { type: 'auto', disable_parallel_tool_use: true },
+      },
+      'agent',
+    );
+    const { response } = recorded;
+    const metadata = {
+      ...recorded.metadata,
+      latencyMs: Math.round(performance.now() - start),
+    };
     if (response.stop_reason === 'max_tokens')
       throw new InvalidStructuredOutputError(metadata);
     return { message: anthropicMessage(response), ...metadata };
   }
   async completeJson(input: Parameters<LlmClient['completeJson']>[0]) {
     const start = performance.now();
-    const response = await this.call({
-      model: input.model ?? this.model,
-      // Haiku/Sonnet 5.5 reject temperature; omit it and use native defaults.
-      thinking: { type: 'disabled' },
-      max_tokens: 1024,
-      system: input.system,
-      messages: [{ role: 'user', content: input.user }],
-      tools: [
-        {
+    const recorded = await this.call(
+      {
+        model: input.model ?? this.model,
+        // Haiku/Sonnet 5.5 reject temperature; omit it and use native defaults.
+        thinking: { type: 'disabled' },
+        max_tokens: 1024,
+        system: input.system,
+        messages: [{ role: 'user', content: input.user }],
+        tools: [
+          {
+            name: input.schemaName,
+            strict: true,
+            description: 'Return the requested structured facts.',
+            input_schema: { ...input.jsonSchema, type: 'object' },
+          },
+        ],
+        tool_choice: {
+          type: 'tool',
           name: input.schemaName,
-          strict: true,
-          description: 'Return the requested structured facts.',
-          input_schema: { ...input.jsonSchema, type: 'object' },
+          disable_parallel_tool_use: true,
         },
-      ],
-      tool_choice: {
-        type: 'tool',
-        name: input.schemaName,
-        disable_parallel_tool_use: true,
       },
-    });
-    const metadata = this.metadata(response, start);
+      'extract',
+    );
+    const { response } = recorded;
+    const metadata = {
+      ...recorded.metadata,
+      latencyMs: Math.round(performance.now() - start),
+    };
     const calls = response.content.filter((block) => block.type === 'tool_use');
     const call = calls[0];
     if (

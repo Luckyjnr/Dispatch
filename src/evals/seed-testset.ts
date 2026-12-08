@@ -1,6 +1,6 @@
+import { resetDemoTables } from '../db/reset-demo.js';
 import { EvalSetupError, parseEvalData } from './setup-error.js';
 import { randomUUID } from 'node:crypto';
-import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { config } from '../config/env.js';
 import { db } from '../db/client.js';
@@ -34,9 +34,7 @@ export async function seedTestSet(cases: readonly GeneratedCase[]) {
     numbers.add(item.order.orderNumber);
   }
   return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`TRUNCATE TABLE slack_notifications, emails, sessions, users, agent_runs, refunds, complaints, orders, customers, audit_log RESTART IDENTITY`,
-    );
+    await resetDemoTables(tx);
     const seeded: {
       id: string;
       complaintId: string;

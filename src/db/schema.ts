@@ -348,3 +348,41 @@ export const slackNotifications = pgTable(
     index('slack_notifications_refund_id_idx').on(table.refundId),
   ],
 );
+
+export const llmCalls = pgTable(
+  'llm_calls',
+  {
+    id: uuid('id').notNull().defaultRandom(),
+    createdAt: createdAt(),
+    provider: text('provider').notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull(),
+    outputTokens: integer('output_tokens').notNull(),
+    costMicroUsd: integer('cost_micro_usd').notNull(),
+    purpose: text('purpose').notNull(),
+    agentRunId: uuid('agent_run_id'),
+  },
+  (table) => [
+    primaryKey({ name: 'llm_calls_pkey', columns: [table.id] }),
+    foreignKey({
+      name: 'llm_calls_agent_run_id_fkey',
+      columns: [table.agentRunId],
+      foreignColumns: [agentRuns.id],
+    }).onDelete('set null'),
+    check('llm_calls_cost_nonnegative', sql`${table.costMicroUsd} >= 0`),
+    check(
+      'llm_calls_tokens_nonnegative',
+      sql`${table.inputTokens} >= 0 AND ${table.outputTokens} >= 0`,
+    ),
+    check(
+      'llm_calls_provider_valid',
+      sql`${table.provider} in ('groq', 'anthropic')`,
+    ),
+    check(
+      'llm_calls_purpose_valid',
+      sql`${table.purpose} in ('agent', 'extract', 'eval')`,
+    ),
+    index('llm_calls_created_at_idx').on(table.createdAt),
+    index('llm_calls_agent_run_id_idx').on(table.agentRunId),
+  ],
+);

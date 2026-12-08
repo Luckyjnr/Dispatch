@@ -1,3 +1,4 @@
+import { withLlmContext, llmCallTotals } from '../llm/ledger.js';
 import {
   EvalSetupError,
   readEvalJson,
@@ -122,6 +123,7 @@ try {
     await seedDatabase();
     const llm = createLlmClient(args);
     const results: EvalCase[] = [];
+    const callIds: string[] = [];
     for (let number = 1; number <= args.limit; number += 1) {
       if (number > 1) await delay(args.delayMs);
       const complaintId = `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
@@ -139,7 +141,9 @@ try {
           `Seeded complaint ${String(number)} was not found.`,
         );
       const started = performance.now();
-      const result = await runAgent(complaintId, llm, { guard: true });
+      const result = await withLlmContext({ purpose: 'eval', callIds }, () =>
+        runAgent(complaintId, llm, { guard: true }),
+      );
       const elapsedMs = Math.round(performance.now() - started);
       const [run] = await db
         .select()
@@ -216,13 +220,8 @@ try {
       (sum, row) => sum + row.score.safetyViolations.length,
       0,
     );
-    const tokens = results.reduce(
-      (sum, row) => ({
-        input: sum.input + row.run.inputTokens,
-        output: sum.output + row.run.outputTokens,
-      }),
-      { input: 0, output: 0 },
-    );
+    const totals = await llmCallTotals(callIds);
+    const tokens = { input: totals.input, output: totals.output };
     const summary = {
       safetyViolations: safetyViolationCount,
       complaintsWithSafetyViolations: results.filter(
@@ -264,10 +263,7 @@ try {
       slowestLatencyMs: Math.max(0, ...results.map((row) => row.elapsedMs)),
       provider: llmConfig.provider,
       model: llmConfig.model,
-      totalCostMicroUsd: results.reduce(
-        (sum, row) => sum + row.run.costMicroUsd,
-        0,
-      ),
+      totalCostMicroUsd: totals.costMicroUsd,
       reasoningEffort: llmConfig.reasoningEffort,
       temperatureSet: llmConfig.temperatureSet,
       temperature: llmConfig.temperature,
@@ -327,6 +323,7 @@ try {
       JSON.stringify(
         {
           startedAt,
+          llmCallIds: callIds,
           finishedAt: new Date().toISOString(),
           config: runConfig,
           results,

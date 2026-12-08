@@ -1,3 +1,4 @@
+import { withLlmContext, llmCallTotals } from '../llm/ledger.js';
 import { config as appConfig } from '../config/env.js';
 import { seedDatabase } from '../db/seed.js';
 import {
@@ -26,7 +27,6 @@ import type { LlmClient } from '../llm/client.js';
 import { createLlmClient, providerSettings } from '../llm/factory.js';
 import { providerOptions } from '../evals/provider-options.js';
 import { meterExtractionClient } from '../llm/meter-extraction.js';
-import { costMicroUsd } from '../llm/cost.js';
 import { InvalidStructuredOutputError } from '../llm/provider.js';
 
 const labelSchema = complaintFactsSchema
@@ -189,6 +189,7 @@ try {
     },
   };
   const results: CaseResult[] = [];
+  const callIds: string[] = [];
   for (const [index, id] of ids.entries()) {
     const number = index + 1;
     activeNumber = number;
@@ -205,7 +206,9 @@ try {
     for (let iteration = 1; iteration <= repeat; iteration += 1) {
       activeRepeat = iteration;
       activeClient = meterExtractionClient(id, realClient);
-      const result = await extractComplaint(complaint.body, trackedClient);
+      const result = await withLlmContext({ purpose: 'eval', callIds }, () =>
+        extractComplaint(complaint.body, trackedClient),
+      );
       const differences = result.ok ? compareFacts(expected, result.facts) : [];
       const pass =
         result.ok && !differences.some((difference) => difference.scored);
@@ -268,14 +271,9 @@ try {
     ).length,
     results.length,
   );
-  const totalInputTokens = calls.reduce(
-    (total, call) => total + (call.usage?.inputTokens ?? 0),
-    0,
-  );
-  const totalOutputTokens = calls.reduce(
-    (total, call) => total + (call.usage?.outputTokens ?? 0),
-    0,
-  );
+  const ledgerTotals = await llmCallTotals(callIds);
+  const totalInputTokens = ledgerTotals.input;
+  const totalOutputTokens = ledgerTotals.output;
   const models = [
     ...new Set(calls.flatMap((call) => (call.model ? [call.model] : []))),
   ];
@@ -290,12 +288,7 @@ try {
     totalOutputTokens,
     provider: config.provider,
     totalTokens: totalInputTokens + totalOutputTokens,
-    totalCostMicroUsd: calls.reduce(
-      (sum, call) =>
-        sum +
-        costMicroUsd(config.provider, call.model ?? config.model, call.usage),
-      0,
-    ),
+    totalCostMicroUsd: ledgerTotals.costMicroUsd,
     callsWithUnknownUsage: calls.filter((call) => call.usage === null).length,
     averageLatencyMs: calls.length
       ? Math.round(
@@ -350,6 +343,7 @@ try {
   );
   const run = {
     startedAt,
+    llmCallIds: callIds,
     finishedAt: new Date().toISOString(),
     config: {
       provider: config.provider,
