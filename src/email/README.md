@@ -4,7 +4,7 @@ Start local infrastructure with `docker compose up -d --wait postgres mailpit`,
 apply the migration with `pnpm db:migrate`, then use `pnpm emails:send` to send a
 batch. Mailpit's inbox is at http://localhost:8025. `demo:prepare` flushes the
 outbox after its agent runs, and approval/rejection API actions also flush it.
-Do not point the non-production sender at a real SMTP host.
+Outside production, only localhost, 127.0.0.1 and the Compose service mailpit are allowed.
 
 Producers enqueue inside the same transaction as the saved run or refund
 transition. Dedupe keys make those notifications immutable and unique. Manual

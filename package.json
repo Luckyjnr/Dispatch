@@ -23,7 +23,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "db:up": "docker compose up -d --wait postgres",
+    "db:up": "docker compose up -d --wait postgres mailpit",
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",
     "db:check": "tsx src/scripts/check-db.ts",
@@ -45,7 +45,8 @@
     "emails:send": "tsx src/scripts/emails-send.ts",
     "slack:send": "tsx src/scripts/slack-send.ts",
     "slack:requeue-skipped": "tsx src/scripts/slack-requeue-skipped.ts",
-    "slack:backfill": "tsx src/scripts/slack-backfill.ts"
+    "slack:backfill": "tsx src/scripts/slack-backfill.ts",
+    "worker": "node dist/src/worker/index.js"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.5",

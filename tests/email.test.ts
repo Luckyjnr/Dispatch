@@ -304,6 +304,9 @@ test('sender rejects non-local hosts outside production and allowlists error cod
     assertMailHost('localhost', 'development');
   }).not.toThrow();
   expect(() => {
+    assertMailHost('mailpit', 'development');
+  }).not.toThrow();
+  expect(() => {
     assertMailHost('smtp.example.com', 'production');
   }).not.toThrow();
   expect(mailErrorCode({ code: 'private arbitrary text' })).toBe('SEND_FAILED');

@@ -16,10 +16,11 @@ export function assertMailHost(host: string, environment: string): void {
   if (
     environment !== 'production' &&
     host !== 'localhost' &&
-    host !== '127.0.0.1'
+    host !== '127.0.0.1' &&
+    host !== 'mailpit'
   )
     throw new Error(
-      'Outside production the email sender requires MAIL_HOST localhost or 127.0.0.1.',
+      'Outside production the email sender requires MAIL_HOST localhost, 127.0.0.1 or mailpit.',
     );
 }
 function createTransport(): EmailTransport {

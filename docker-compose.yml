@@ -30,5 +30,81 @@ services:
       retries: 10
       start_period: 5s
 
+  migrate:
+    image: dispatch-backend:local
+    build: .
+    env_file: .env
+    environment: &backend_environment
+      NODE_ENV: development
+      POSTGRES_HOST: postgres
+      MAIL_HOST: mailpit
+      MAIL_PORT: 1025
+      API_PORT: 4000
+    command: ['pnpm', 'db:migrate']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    image: dispatch-backend:local
+    pull_policy: never
+    env_file: .env
+    environment: *backend_environment
+    init: true
+    ports:
+      - '127.0.0.1:4000:4000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  worker:
+    image: dispatch-backend:local
+    pull_policy: never
+    env_file: .env
+    environment: *backend_environment
+    command: ['node', 'dist/src/worker/index.js']
+    init: true
+    stop_grace_period: 5m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        API_URL: http://api:4000
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      API_URL: http://api:4000
+    init: true
+    ports:
+      - '127.0.0.1:3000:3000'
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   postgres_data:
