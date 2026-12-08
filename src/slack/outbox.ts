@@ -40,6 +40,9 @@ export async function currentRefundMessage(
       refund: refunds,
       customerName: customers.name,
       orderNumber: orders.orderNumber,
+      summary: sql<
+        string | null
+      >`(select ${agentRuns.facts}->>'summary' from ${agentRuns} where ${agentRuns.complaintId} = ${refunds.complaintId} order by ${agentRuns.createdAt} desc, ${agentRuns.id} desc limit 1)`,
       issue: sql<
         string | null
       >`(select ${agentRuns.facts}->>'issue' from ${agentRuns} where ${agentRuns.complaintId} = ${refunds.complaintId} order by ${agentRuns.createdAt} desc, ${agentRuns.id} desc limit 1)`,
@@ -57,6 +60,7 @@ export async function currentRefundMessage(
       customerName: row.customerName,
       orderNumber: row.orderNumber,
       problem: row.issue ?? row.refund.reason,
+      summary: row.summary,
     },
     config.WEB_ORIGIN,
   );

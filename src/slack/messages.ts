@@ -1,8 +1,5 @@
 import { money } from '../api/money.js';
-import {
-  plainRefundReason,
-  problemLabel,
-} from '../../shared/problem-labels.js';
+import { problemLabel } from '../../shared/problem-labels.js';
 export type SlackKind =
   'approval_needed' | 'refund_approved' | 'refund_rejected' | 'payment_failed';
 type Mrkdwn = { type: 'mrkdwn'; text: string; verbatim: true };
@@ -54,7 +51,7 @@ export function refundMessage(
     customerName: string | null;
     orderNumber: string;
     problem: unknown;
-    reason: string;
+    summary: string | null;
     complaintId: string | null;
     status: string;
     approvedBy: string | null;
@@ -78,21 +75,23 @@ export function refundMessage(
   // Stored approvers are emails. Use their recorded account identifier without
   // sending an email address to Slack; customer/model fields are also redacted.
   const approver = input.approvedBy?.split('@')[0] ?? 'a team member';
-  const reason = plainRefundReason(input.reason);
-  function field(label: string, value: string): Mrkdwn {
+  const problem = problemLabel(input.problem);
+  const summary = input.summary?.replace(/\s+/g, ' ').trim() ?? '';
+  const reason = summary.toLowerCase() === problem.toLowerCase() ? '' : summary;
+  function field(label: string, value: string, limit = 200): Mrkdwn {
     const prefix = `*${label}*\n`;
     return {
       type: 'mrkdwn',
       verbatim: true,
-      text: `${prefix}${slackText(value, 200 - prefix.length)}`,
+      text: `${prefix}${slackText(value, Math.min(limit, 200 - prefix.length))}`,
     };
   }
   const fields = [
     field('Customer', input.customerName ?? 'Customer'),
     field('Order', input.orderNumber),
-    field('Problem', problemLabel(input.problem)),
-    field('Reason', reason),
+    field('Problem', problem),
   ];
+  if (reason) fields.push(field('Reason', reason, 120));
   if (kind === 'refund_approved')
     fields.push(
       field('Approved by', approver),

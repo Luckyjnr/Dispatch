@@ -114,6 +114,7 @@ export async function sendPendingSlack({
         continue;
       }
       let code: string | null = null;
+      let causeCode: string | undefined;
       let backoff = 0;
       try {
         const response = await post(webhookUrl, {
@@ -150,15 +151,34 @@ export async function sendPendingSlack({
           (error.name === 'TimeoutError' || error.name === 'AbortError')
             ? 'SLACK_TIMEOUT'
             : 'SLACK_NETWORK';
+        if (
+          code === 'SLACK_NETWORK' &&
+          typeof error === 'object' &&
+          error !== null &&
+          'cause' in error
+        ) {
+          const cause = error.cause;
+          if (
+            typeof cause === 'object' &&
+            cause !== null &&
+            'code' in cause &&
+            typeof cause.code === 'string' &&
+            /^[A-Z0-9_]{2,40}$/.test(cause.code)
+          )
+            causeCode = cause.code;
+        }
       }
       assertConnection();
       if (code !== null) {
         await client.query(
           "UPDATE slack_notifications SET status = CASE WHEN attempts >= 5 THEN 'failed'::slack_notification_status ELSE 'pending'::slack_notification_status END, last_error_code = $2 WHERE id = $1",
-          [notification.id, code],
+          [notification.id, causeCode ? `${code}_${causeCode}` : code],
         );
         logger.warn(
-          { err: { code }, notificationId: notification.id },
+          {
+            err: { code, ...(causeCode ? { causeCode } : {}) },
+            notificationId: notification.id,
+          },
           'Slack notification could not be posted',
         );
         if (postedAttempt >= 5) counts.failed += 1;

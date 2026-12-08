@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { expect, test, vi } from 'vitest';
 import { config } from '../src/config/env.js';
 import {
+  agentRuns,
   customers,
   orders,
   complaints,
@@ -30,7 +31,7 @@ const messageInput = {
   customerName: 'Ada Okafor',
   orderNumber: 'DSP-0007',
   problem: 'damaged',
-  reason: 'damaged',
+  summary: 'The item arrived with a cracked screen.',
   complaintId: '30000000-0000-4000-8000-000000000007',
   status: 'pending_approval',
   approvedBy: null,
@@ -113,7 +114,7 @@ test('messages escape mentions, redact addresses, bound every text field, and li
     {
       ...messageInput,
       customerName: '<!channel> refund me & <@U123>',
-      reason: `ada@example.test missing_part ${'x'.repeat(500)}`,
+      summary: `ada@example.test missing part ${'x'.repeat(500)}`,
     },
     'https://dispatch.example',
   );
@@ -274,7 +275,12 @@ test('rejection queues its notification in the same transaction', async () => {
   ).toEqual(['approval_needed', 'refund_rejected']);
 });
 test.each([
-  [new DOMException('private webhook URL', 'TimeoutError'), 'SLACK_TIMEOUT'],
+  [
+    Object.assign(new DOMException('private webhook URL', 'TimeoutError'), {
+      cause: { code: 'ENOTFOUND' },
+    }),
+    'SLACK_TIMEOUT',
+  ],
   [new Error('private webhook URL'), 'SLACK_NETWORK'],
 ])('network failures save only safe codes', async (error, code) => {
   await requestRefund(await fixture());
@@ -289,6 +295,8 @@ test.each([
     expect(JSON.stringify(log.mock.calls)).not.toMatch(
       /private webhook|https:\/\/hooks/,
     );
+    if (code === 'SLACK_TIMEOUT')
+      expect(JSON.stringify(log.mock.calls)).not.toContain('causeCode');
   } finally {
     log.mockRestore();
   }
@@ -483,3 +491,92 @@ test('backfill queues two already-waiting refunds once and ignores straight appr
       .orderBy(slackNotifications.refundId),
   ).toEqual(rows);
 });
+
+test.each([null, '', '   ', 'Damaged', ' damaged '])(
+  'omits Reason when summary is absent or repeats the problem: %s',
+  (summary) => {
+    const message = refundMessage(
+      'approval_needed',
+      { ...messageInput, summary },
+      'https://dispatch.example',
+    );
+    expect(JSON.stringify(message)).not.toContain('*Reason*');
+  },
+);
+test('Reason escapes the summary, collapses whitespace and caps it at 120 characters', () => {
+  const message = refundMessage(
+    'approval_needed',
+    {
+      ...messageInput,
+      summary: `<!channel> cracked & shattered\n${'x'.repeat(200)}`,
+    },
+    'https://dispatch.example',
+  );
+  const fields = message.blocks.flatMap((block) =>
+    block.type === 'section' ? block.fields : [],
+  );
+  const reason = fields
+    .find((field) => field.text.startsWith('*Reason*\n'))
+    ?.text.slice('*Reason*\n'.length);
+  expect(reason).toContain('&lt;!channel&gt; cracked &amp; shattered ');
+  expect(reason).toHaveLength(120);
+  expect(reason).not.toContain('\n');
+});
+test('sender gets the summary from the latest run, not the refund reason or an older run', async () => {
+  const input = await fixture();
+  await testDb.insert(agentRuns).values({
+    complaintId: input.complaintId,
+    facts: { issue: 'damaged', summary: 'Old summary.' },
+    createdAt: new Date('2020-01-01'),
+  });
+  await requestRefund(input);
+  await testDb.insert(agentRuns).values({
+    complaintId: input.complaintId,
+    facts: { issue: 'damaged', summary: 'The screen arrived shattered.' },
+  });
+  const http = new FakeSlack();
+  await sendPendingSlack({ webhookUrl: webhook, post: http.post });
+  const payload = JSON.stringify(http.messages);
+  expect(payload).toContain('*Reason*\\nThe screen arrived shattered.');
+  expect(payload).not.toContain('Old summary.');
+});
+test.each([
+  ['ENOTFOUND', 'SLACK_NETWORK_ENOTFOUND'],
+  ['private message or URL', 'SLACK_NETWORK'],
+  ['X'.repeat(41), 'SLACK_NETWORK'],
+])(
+  'network cause %s is filtered before logging and storing',
+  async (cause, storedCode) => {
+    await requestRefund(await fixture());
+    const post = vi
+      .fn()
+      .mockRejectedValue(
+        new TypeError('fetch failed', { cause: { code: cause } }),
+      );
+    const log = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
+    try {
+      await sendPendingSlack({ webhookUrl: webhook, post });
+      const [notification] = await testDb.select().from(slackNotifications);
+      expect(notification).toMatchObject({
+        status: 'pending',
+        attempts: 1,
+        lastErrorCode: storedCode,
+      });
+      expect(log).toHaveBeenCalledExactlyOnceWith(
+        {
+          err: {
+            code: 'SLACK_NETWORK',
+            ...(cause === 'ENOTFOUND' ? { causeCode: cause } : {}),
+          },
+          notificationId: notification?.id,
+        },
+        'Slack notification could not be posted',
+      );
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(
+        /fetch failed|https:\/\/hooks|private message/,
+      );
+    } finally {
+      log.mockRestore();
+    }
+  },
+);
