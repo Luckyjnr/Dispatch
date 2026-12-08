@@ -18,10 +18,16 @@ const state = vi.hoisted(
 
 vi.mock('../src/config/env.js', () => ({
   config: {
+    DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:5432/dispatch',
+    EVAL_DATABASE_URL:
+      'postgresql://fixture:fixture@127.0.0.1:5432/dispatch_eval',
     get NODE_ENV() {
       return state.production ? 'production' : 'test';
     },
   },
+}));
+vi.mock('drizzle-orm/node-postgres/migrator', () => ({
+  migrate: () => Promise.resolve(),
 }));
 vi.mock('../src/db/seed.js', () => ({
   seedDatabase: vi.fn(() => {

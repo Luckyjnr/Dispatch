@@ -30,13 +30,16 @@ function isLiveRefundConflict(error: unknown): boolean {
   );
 }
 
-export async function requestRefund(input: {
-  orderId: string;
-  amount: number;
-  reason: string;
-  decidedBy: 'agent' | 'human' | 'system';
-  complaintId?: string;
-}): Promise<typeof refunds.$inferSelect> {
+export async function requestRefund(
+  input: {
+    orderId: string;
+    amount: number;
+    reason: string;
+    decidedBy: 'agent' | 'human' | 'system';
+    complaintId?: string;
+  },
+  options: { requireHumanAfterFailure?: boolean } = {},
+): Promise<typeof refunds.$inferSelect> {
   try {
     return await db.transaction(async (tx) => {
       if (!Number.isSafeInteger(input.amount) || input.amount <= 0) {
@@ -48,6 +51,16 @@ export async function requestRefund(input: {
         .where(eq(orders.id, input.orderId))
         .for('update');
       if (!order) throw new RefundError('ORDER_NOT_FOUND');
+      if (options.requireHumanAfterFailure) {
+        const [failed] = await tx
+          .select({ id: refunds.id })
+          .from(refunds)
+          .where(
+            and(eq(refunds.orderId, order.id), eq(refunds.status, 'failed')),
+          )
+          .limit(1);
+        if (failed) throw new RefundError('EARLIER_REFUND_FAILED');
+      }
       if (!order.stripePaymentIntentId) throw new RefundError('NO_PAYMENT');
 
       const [existing] = await tx

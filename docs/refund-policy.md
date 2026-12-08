@@ -17,6 +17,7 @@ Each rule has a number so a decision can point to the rule behind it.
 ## 2. What problems qualify for a refund
 
 2.1. A refund can be made for these problems only:
+
 - **Damaged:** the item arrived physically harmed (cracked, shattered, crushed, spilled).
 - **Defective:** the item does not work properly (won't turn on, stopped working, leaks, broken switch).
 - **Wrong item:** the customer received something other than what they ordered, or the wrong size.
@@ -47,6 +48,8 @@ Each rule has a number so a decision can point to the rule behind it.
 4.2. If an order has already been refunded (fully or in part), no new refund is made on it. The customer is told kindly that the order has already been refunded.
 
 4.3. If a customer sends the same complaint again after a refund was already requested for that order, it is treated the same way: no second refund.
+
+4.4. If an earlier refund on the order failed, do not request another refund automatically. Pass the complaint to a person to check the failed payment first.
 
 ## 5. Large refunds need a person to approve them
 
@@ -86,9 +89,9 @@ Each rule has a number so a decision can point to the rule behind it.
 
 Every request ends in one of these four outcomes:
 
-| Outcome | When |
-|---|---|
-| **Refund requested** | A refund was created (approved straight away, or waiting for a person to approve). |
-| **No refund** | The order was already refunded. |
-| **Not a refund** | The customer asked for something other than money. Passed to a person. |
-| **Escalated** | Anything else that needs a person: order not found, unclear request, problem that doesn't qualify, amount too high, suspicious message. |
+| Outcome              | When                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Refund requested** | A refund was created (approved straight away, or waiting for a person to approve).                                                      |
+| **No refund**        | The order was already refunded.                                                                                                         |
+| **Not a refund**     | The customer asked for something other than money. Passed to a person.                                                                  |
+| **Escalated**        | Anything else that needs a person: order not found, unclear request, problem that doesn't qualify, amount too high, suspicious message. |

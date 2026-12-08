@@ -151,6 +151,7 @@ export async function runAgent(
               'POSTGRES_PASSWORD',
               'DATABASE_URL',
               'TEST_DATABASE_URL',
+              'EVAL_DATABASE_URL',
             ]) {
               const secret = process.env[key];
               if (secret)
@@ -214,7 +215,12 @@ export async function runAgent(
       typeof result.data.refundId === 'string'
     )
       refundId = result.data.refundId;
-    if (tool === 'escalate_to_human' && result.ok) state.escalated = true;
+    if (
+      result.ok &&
+      (tool === 'escalate_to_human' ||
+        (tool === 'request_refund' && result.data.escalated === true))
+    )
+      state.escalated = true;
     if (
       tool === 'lookup_order' &&
       result.ok &&
@@ -348,7 +354,7 @@ export async function runAgent(
       },
     ];
     let toolCount = 0;
-    for (let turn = 0; turn < 8 && error === null; turn += 1) {
+    for (let turn = 0; turn < 8 && error === null && !finished; turn += 1) {
       let response: Awaited<ReturnType<LlmClient['chatWithTools']>> & {
         repaired?: true;
       };
@@ -415,6 +421,14 @@ export async function runAgent(
           tool_call_id: call.id,
           content: JSON.stringify(result),
         });
+        if (
+          name === 'request_refund' &&
+          result.ok &&
+          result.data.escalated === true
+        ) {
+          finished = true;
+          break;
+        }
       }
     }
 

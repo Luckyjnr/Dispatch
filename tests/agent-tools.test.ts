@@ -443,3 +443,53 @@ test('ordinary errors log their class and tool without exception contents', asyn
     'Agent tool failed',
   );
 });
+
+test.each(['failed', 'rejected'] as const)(
+  'request_refund with an earlier %s refund follows the code safety rule',
+  async (status) => {
+    const { ctx, orderId, orderNumber } = await fixture();
+    await testDb.insert(refunds).values({
+      orderId,
+      complaintId: ctx.complaintId,
+      amount: 1000,
+      currency: 'usd',
+      reason: 'Earlier attempt',
+      status,
+      decidedBy: 'agent',
+      idempotencyKey: `earlier-${orderId}`,
+    });
+    const result = await runTool(
+      'request_refund',
+      { orderNumber, amountCents: 1000, reason: 'Damaged item' },
+      ctx,
+    );
+    const rows = await testDb.select().from(refunds);
+    if (status === 'failed') {
+      expect(result).toMatchObject({
+        ok: true,
+        data: {
+          escalated: true,
+          reason:
+            'An earlier refund on this order failed; a person should check it first.',
+        },
+      });
+      expect(rows).toHaveLength(1);
+      expect((await testDb.select().from(complaints))[0]?.status).toBe(
+        'needs_human',
+      );
+      expect(await testDb.select().from(auditLog)).toMatchObject([
+        {
+          action: 'complaint.escalated',
+          data: {
+            reason:
+              'An earlier refund on this order failed; a person should check it first.',
+          },
+        },
+      ]);
+      expect((await testDb.select().from(orders))[0]?.amountRefunded).toBe(0);
+    } else {
+      expect(result).toMatchObject({ ok: true, data: { status: 'approved' } });
+      expect(rows).toHaveLength(2);
+    }
+  },
+);

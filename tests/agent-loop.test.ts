@@ -538,3 +538,30 @@ test('model reply dashes and nonbreaking spaces are normalized before returning 
   expect(result.reply).toBe('DSP-0015 is under review. Thanks-we will help.');
   expect((await saved(complaintId)).run?.finalReply).toBe(result.reply);
 });
+
+test('a failed earlier refund escalates in code and ends the run without another model call', async () => {
+  const { complaintId, orderId } = await fixture();
+  await testDb.insert(refunds).values({
+    orderId,
+    complaintId,
+    amount: 1000,
+    currency: 'usd',
+    reason: 'Earlier payment failure',
+    status: 'failed',
+    decidedBy: 'agent',
+    idempotencyKey: `failed-${orderId}`,
+  });
+  const llm = new FakeLlm([facts()], [request(1000)]);
+  const result = await runAgent(complaintId, llm);
+  expect(result.outcome).toBe('escalated');
+  expect(llm.chatCalls).toHaveLength(1);
+  expect(await testDb.select().from(refunds)).toHaveLength(1);
+  expect((await testDb.select().from(complaints))[0]?.status).toBe(
+    'needs_human',
+  );
+  expect(
+    (await testDb.select().from(auditLog)).filter(
+      (row) => row.action === 'complaint.escalated',
+    ),
+  ).toHaveLength(1);
+});

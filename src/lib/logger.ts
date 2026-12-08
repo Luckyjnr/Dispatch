@@ -22,6 +22,7 @@ export const logger = pino({
     'authorization',
     'DATABASE_URL',
     'TEST_DATABASE_URL',
+    'EVAL_DATABASE_URL',
     'POSTGRES_PASSWORD',
     'STRIPE_SECRET_KEY',
     'ANTHROPIC_API_KEY',

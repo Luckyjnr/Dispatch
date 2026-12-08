@@ -63,6 +63,8 @@ export function describeStep(
       Number(data.refundedCents ?? 0) > 0
         ? `already refunded ${money(Number(data.refundedCents))}.`
         : 'nothing refunded yet.';
+  } else if (step.tool === 'request_refund' && data.escalated === true) {
+    text = `Passed to a person: ${typeof data.reason === 'string' ? data.reason : 'An earlier refund needs review.'}`;
   } else if (step.tool === 'request_refund') {
     text = `Requested a refund of ${money(Number(data.amountCents ?? args.amountCents ?? 0))}. `;
     text +=

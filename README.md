@@ -13,7 +13,7 @@ docker compose up --build
 Compose waits for Postgres, runs migrations once, then starts the API, worker, web app and Mailpit. In another terminal, create demo data:
 
 ```sh
-docker compose run --rm api pnpm db:seed:prod
+docker compose run --rm api pnpm demo:setup:prod
 ```
 
 Open http://localhost:3000 and Mailpit at http://localhost:8025. All published ports bind to localhost. Compose sets `NODE_ENV=development` for the backend for local HTTP sessions and demo seeding; the web uses `NODE_ENV=production`. A production deployment must set `NODE_ENV=production` for the backend too. This Compose setup is for local use. The backend entrypoint builds service-local database URLs and safely encodes credentials.
@@ -35,3 +35,7 @@ Prices are in `src/llm/cost.ts`, in integer micro-USD. `llm_calls` is the billin
 Demo reseeding preserves the billing ledger and clears links to deleted agent runs. Test cleanup clears the isolated test ledger between tests.
 
 Before running an eval, run `pnpm llm:check`. It makes one structured extraction attempt on a fixed sample and one harmless tool-call attempt using the configured provider, with all provider/SDK retries disabled. It validates both responses in code, executes no agent tool, and prints only pass/fail diagnostics, HTTP status, token counts and cost. These calls use the normal billing ledger and daily budget. Fix any failure before starting an eval; the check is never run automatically by tests.
+
+Evaluations (`eval:agent`, `eval:extract`, `eval:testset`) and `llm:check` use `EVAL_DATABASE_URL` exclusively, run its migrations, and refuse the app database. It defaults to the same server and credentials as `DATABASE_URL`, with database `dispatch_eval`. The API and worker retain their app connection. The Postgres init script creates the eval database on a fresh volume; for an existing volume, create it once with `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE dispatch_eval"'`. Never reset the app volume to create an eval database.
+
+`demo:setup:prod` migrates and seeds the app database, then syncs Stripe test payments using compiled JavaScript. It is for the local development Compose environment; production seeding remains refused.

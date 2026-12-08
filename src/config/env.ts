@@ -55,6 +55,7 @@ const schema = z
     POSTGRES_DB: z.string().min(1),
     DATABASE_URL: databaseUrl,
     TEST_DATABASE_URL: databaseUrl,
+    EVAL_DATABASE_URL: databaseUrl.optional(),
     APPROVAL_THRESHOLD_CENTS: z.coerce.number().int().positive(),
     STRIPE_SECRET_KEY: z.string().startsWith('sk_test_'),
   })
@@ -78,4 +79,16 @@ if (!result.success) {
   );
 }
 
-export const config = Object.freeze(result.data);
+const evalUrl = new URL(
+  result.data.EVAL_DATABASE_URL ?? result.data.DATABASE_URL,
+);
+if (!result.data.EVAL_DATABASE_URL) {
+  evalUrl.pathname = '/dispatch_eval';
+  for (const name of ['database', 'dbname'])
+    if (evalUrl.searchParams.has(name))
+      evalUrl.searchParams.set(name, 'dispatch_eval');
+}
+export const config = Object.freeze({
+  ...result.data,
+  EVAL_DATABASE_URL: evalUrl.toString(),
+});
