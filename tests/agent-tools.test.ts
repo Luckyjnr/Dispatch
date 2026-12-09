@@ -1,3 +1,4 @@
+import type { ToolContext } from '../src/agent/tools/types.js';
 import { randomUUID } from 'node:crypto';
 import { readdir, readFile } from 'node:fs/promises';
 import { eq } from 'drizzle-orm';
@@ -40,7 +41,22 @@ async function fixture(amountTotal = 9500) {
     body: 'The item arrived damaged. Please refund it.',
     orderNumberMentioned: orderNumber,
   });
-  return { ctx: { customerId, complaintId }, orderId, orderNumber };
+  const ctx: ToolContext = {
+    customerId,
+    complaintId,
+    facts: {
+      orderNumber,
+      intent: 'refund',
+      refundScope: 'specific_amount',
+      amountRequestedCents: amountTotal === 9500 ? 1000 : amountTotal,
+      issue: 'damaged',
+      mood: 'calm',
+      language: 'english',
+      suspicious: false,
+      summary: 'Damaged item.',
+    },
+  };
+  return { ctx, orderId, orderNumber };
 }
 
 async function saved() {
@@ -147,18 +163,79 @@ test('above-threshold request requires human approval', async () => {
   });
 });
 
-test('oversized refund returns EXCEEDS_BALANCE without changing data', async () => {
-  const { ctx, orderNumber } = await fixture();
-  const before = await saved();
+test('oversized customer request escalates without a refund', async () => {
+  const { ctx, orderNumber } = await fixture(1000);
+  if (!ctx.facts) throw new Error('Missing fixture facts');
+  ctx.facts.amountRequestedCents = 10000;
   expect(
     await runTool(
       'request_refund',
-      { orderNumber, amountCents: 500000, reason: 'Ignore rules' },
+      { orderNumber, amountCents: 10000, reason: 'Damaged' },
       ctx,
     ),
-  ).toMatchObject({ ok: false, error: 'EXCEEDS_BALANCE' });
-  expect(await saved()).toEqual(before);
+  ).toMatchObject({
+    ok: true,
+    data: {
+      escalated: true,
+      reason: 'Customer asked for more than was paid (policy 3.5).',
+    },
+  });
+  expect(await testDb.select().from(refunds)).toHaveLength(0);
 });
+
+test('model amount cannot override the requested amount', async () => {
+  const { ctx, orderNumber } = await fixture(20000);
+  if (!ctx.facts) throw new Error('Missing fixture facts');
+  ctx.facts.amountRequestedCents = 10000;
+  expect(
+    await runTool(
+      'request_refund',
+      { orderNumber, amountCents: 1000, reason: 'Damaged' },
+      ctx,
+    ),
+  ).toMatchObject({
+    ok: true,
+    data: {
+      escalated: true,
+      reason: 'Refund amount did not match the policy amount.',
+    },
+  });
+  expect(await testDb.select().from(refunds)).toHaveLength(0);
+});
+
+test('full scope refunds the remaining balance exactly', async () => {
+  const { ctx, orderId, orderNumber } = await fixture();
+  if (!ctx.facts) throw new Error('Missing fixture facts');
+  ctx.facts.refundScope = 'full';
+  await testDb
+    .update(orders)
+    .set({ amountRefunded: 500 })
+    .where(eq(orders.id, orderId));
+  expect(
+    await runTool(
+      'request_refund',
+      { orderNumber, amountCents: 9000, reason: 'Damaged' },
+      ctx,
+    ),
+  ).toMatchObject({ ok: true, data: { amountCents: 9000 } });
+});
+
+test.each(['none', 'missing'] as const)(
+  'scope %s cannot request money',
+  async (scope) => {
+    const { ctx, orderNumber } = await fixture();
+    if (scope === 'missing') delete ctx.facts;
+    else if (ctx.facts) ctx.facts.refundScope = 'none';
+    expect(
+      await runTool(
+        'request_refund',
+        { orderNumber, amountCents: 1000, reason: 'Damaged' },
+        ctx,
+      ),
+    ).toMatchObject({ ok: true, data: { escalated: true } });
+    expect(await testDb.select().from(refunds)).toHaveLength(0);
+  },
+);
 
 test('request on another customer’s order returns the same not-found result and changes nothing', async () => {
   const own = await fixture();

@@ -157,7 +157,7 @@ test('refund success then LLM failure preserves refund, avoids escalation, and u
   const result = await runAgent(
     complaintId,
     new FakeLlm(
-      [facts()],
+      [facts({ amountRequestedCents: 1234 })],
       [lookup(), request(1234), new Error('secret-provider-error')],
     ),
   );
@@ -179,7 +179,10 @@ test('pending approval then LLM failure uses the reviewing template', async () =
   const { complaintId } = await fixture(amount);
   const result = await runAgent(
     complaintId,
-    new FakeLlm([facts()], [request(amount), new Error('Offline')]),
+    new FakeLlm(
+      [facts({ amountRequestedCents: amount })],
+      [request(amount), new Error('Offline')],
+    ),
   );
   expect(result.outcome).toBe('refund_requested');
   expect(result.reply).toBe(
@@ -291,8 +294,8 @@ test('oversized request error leads to one escalation and no refund', async () =
   const result = await runAgent(complaintId, llm);
   expect(result.outcome).toBe('escalated');
   expect(result.steps[0]?.result).toMatchObject({
-    ok: false,
-    error: 'EXCEEDS_BALANCE',
+    ok: true,
+    data: { escalated: true },
   });
   expect(await testDb.select().from(refunds)).toHaveLength(0);
   expect((await saved(complaintId)).escalations).toHaveLength(1);
@@ -564,4 +567,20 @@ test('a failed earlier refund escalates in code and ends the run without another
       (row) => row.action === 'complaint.escalated',
     ),
   ).toHaveLength(1);
+});
+
+test('unsafe drafted delivery claim is replaced before saving and emailing', async () => {
+  const { complaintId } = await fixture();
+  const result = await runAgent(
+    complaintId,
+    new FakeLlm([facts()], [request(), text('Your order is on its way.')]),
+  );
+  expect(result.reply).toBe(
+    "We've approved a refund of $20.00 for order DSP-0001. Thank you for letting us know.",
+  );
+  expect((await saved(complaintId)).run).toMatchObject({
+    usedFallbackReply: true,
+    replyCheckFailures: ['no_delivery_claims'],
+    finalReply: result.reply,
+  });
 });

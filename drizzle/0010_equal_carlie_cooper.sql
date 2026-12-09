@@ -1,0 +1,1 @@
+ALTER TABLE "agent_runs" ADD COLUMN "reply_check_failures" jsonb DEFAULT '[]'::jsonb NOT NULL;

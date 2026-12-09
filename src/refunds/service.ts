@@ -38,7 +38,10 @@ export async function requestRefund(
     decidedBy: 'agent' | 'human' | 'system';
     complaintId?: string;
   },
-  options: { requireHumanAfterFailure?: boolean } = {},
+  options: {
+    requireHumanAfterFailure?: boolean;
+    amountForOrder?: (order: typeof orders.$inferSelect) => number;
+  } = {},
 ): Promise<typeof refunds.$inferSelect> {
   try {
     return await db.transaction(async (tx) => {
@@ -74,13 +77,17 @@ export async function requestRefund(
         )
         .limit(1);
       if (existing) throw new RefundError('ALREADY_REFUNDED');
-      if (input.amount > order.amountTotal - order.amountRefunded) {
+      // Resolve policy amounts while holding the order lock, before any writes.
+      const amount = options.amountForOrder?.(order) ?? input.amount;
+      if (!Number.isSafeInteger(amount) || amount <= 0)
+        throw new RefundError('INVALID_AMOUNT');
+      if (amount > order.amountTotal - order.amountRefunded) {
         throw new RefundError('EXCEEDS_BALANCE');
       }
 
       const id = randomUUID();
       const status =
-        input.amount > config.APPROVAL_THRESHOLD_CENTS
+        amount > config.APPROVAL_THRESHOLD_CENTS
           ? 'pending_approval'
           : 'approved';
       const [refund] = await tx
@@ -89,7 +96,7 @@ export async function requestRefund(
           id,
           orderId: order.id,
           complaintId: input.complaintId,
-          amount: input.amount,
+          amount: amount,
           currency: order.currency,
           reason: input.reason,
           status,
@@ -101,7 +108,7 @@ export async function requestRefund(
       await tx
         .update(orders)
         .set({
-          amountRefunded: sql`${orders.amountRefunded} + ${input.amount}`,
+          amountRefunded: sql`${orders.amountRefunded} + ${amount}`,
         })
         .where(eq(orders.id, order.id));
       await tx.insert(auditLog).values({
@@ -110,7 +117,7 @@ export async function requestRefund(
         action: 'refund.requested',
         actor: input.decidedBy,
         data: {
-          amount: input.amount,
+          amount: amount,
           currency: order.currency,
           order_number: order.orderNumber,
           status,

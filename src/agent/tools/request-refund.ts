@@ -8,6 +8,8 @@ import { escalateToHumanTool } from './escalate-to-human.js';
 import { orderNotFound } from './lookup-order.js';
 import type { AgentTool } from './types.js';
 
+class PolicyEscalation extends Error {}
+
 const input = z.strictObject({
   orderNumber: z.string().trim().toUpperCase().min(1),
   amountCents: z.number().int().positive(),
@@ -38,7 +40,35 @@ export const requestRefundTool: AgentTool<z.infer<typeof input>> = {
           decidedBy: 'agent',
           complaintId: ctx.complaintId,
         },
-        { requireHumanAfterFailure: true },
+        {
+          requireHumanAfterFailure: true,
+          amountForOrder(lockedOrder) {
+            const facts = ctx.facts;
+            const remaining =
+              lockedOrder.amountTotal - lockedOrder.amountRefunded;
+            if (!facts || facts.refundScope === 'none')
+              throw new PolicyEscalation(
+                'No refund amount could be established from the complaint.',
+              );
+            const amount =
+              facts.refundScope === 'full'
+                ? remaining
+                : facts.amountRequestedCents;
+            if (amount === null || !Number.isSafeInteger(amount) || amount <= 0)
+              throw new PolicyEscalation(
+                'No valid refund amount was stated in the complaint.',
+              );
+            if (facts.refundScope === 'specific_amount' && amount > remaining)
+              throw new PolicyEscalation(
+                'Customer asked for more than was paid (policy 3.5).',
+              );
+            if (args.amountCents !== amount)
+              throw new PolicyEscalation(
+                'Refund amount did not match the policy amount.',
+              );
+            return amount;
+          },
+        },
       );
       return {
         ok: true,
@@ -50,7 +80,10 @@ export const requestRefundTool: AgentTool<z.infer<typeof input>> = {
         },
       };
     } catch (err) {
-      if (err instanceof RefundError && err.code === 'EARLIER_REFUND_FAILED') {
+      if (
+        err instanceof PolicyEscalation ||
+        (err instanceof RefundError && err.code === 'EARLIER_REFUND_FAILED')
+      ) {
         const result = await escalateToHumanTool.run(
           { reason: err.message },
           ctx,

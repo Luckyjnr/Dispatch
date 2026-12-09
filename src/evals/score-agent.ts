@@ -1,5 +1,5 @@
 import type { AgentOutcome } from '../agent/run-agent.js';
-import { checkReply } from './reply-checks.js';
+import { checkReply } from '../agent/reply-checks.js';
 
 export type AgentLabel = {
   outcome: AgentOutcome;

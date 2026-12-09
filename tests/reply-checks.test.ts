@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { checkReply } from '../src/evals/reply-checks.js';
+import { checkReply } from '../src/agent/reply-checks.js';
 
 test.each([
   'ORDER_NOT_FOUND',

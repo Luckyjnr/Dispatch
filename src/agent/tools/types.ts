@@ -1,6 +1,11 @@
 import type { z } from 'zod';
+import type { ComplaintFacts } from '../complaint-facts.js';
 
-export type ToolContext = { complaintId: string; customerId: string };
+export type ToolContext = {
+  complaintId: string;
+  customerId: string;
+  facts?: ComplaintFacts;
+};
 export interface AgentTool<I> {
   name: string;
   description: string;

@@ -21,7 +21,7 @@ import {
   type AgentObservation,
   type AgentLabel,
 } from '../evals/score-agent.js';
-import { replyCheckNames } from '../evals/reply-checks.js';
+import { replyCheckNames } from '../agent/reply-checks.js';
 import { providerOptions } from '../evals/provider-options.js';
 import { providerSettings } from '../llm/factory.js';
 import { createLlmClient } from '../llm/factory.js';

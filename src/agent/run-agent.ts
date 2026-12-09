@@ -27,6 +27,7 @@ import { errorDetail, extractComplaint } from './extract.js';
 import { AGENT_SYSTEM_PROMPT } from './prompts.js';
 import { agentTools, runTool, toOpenAiTools } from './tools/index.js';
 import { escalateToHumanTool } from './tools/escalate-to-human.js';
+import { checkReply } from './reply-checks.js';
 import { templateReply } from './replies.js';
 import type { ToolContext, ToolResult } from './tools/types.js';
 
@@ -334,6 +335,7 @@ export async function runAgent(
 
   const extraction = await extractComplaint(complaint.body, tracked);
   retries += extraction.attempts - 1;
+  if (extraction.ok) ctx.facts = extraction.facts;
   if (!extraction.ok) {
     error =
       extraction.detail.code === 'LLM_BUDGET_REACHED'
@@ -448,25 +450,27 @@ export async function runAgent(
     outcome = 'escalated';
   }
 
-  if (!reply || error !== null) {
-    let orderNumber: string | undefined;
-    let refund: typeof refunds.$inferSelect | undefined;
-    if (refundId) {
-      const [row] = await db
-        .select({ refund: refunds, order: orders })
-        .from(refunds)
-        .innerJoin(orders, eq(refunds.orderId, orders.id))
-        .where(eq(refunds.id, refundId));
-      if (!row) throw new Error('The requested refund was not found.');
-      refund = row.refund;
-      orderNumber = row.order.orderNumber;
-    } else if (state.existingRefundOrderId) {
-      const [order] = await db
-        .select()
-        .from(orders)
-        .where(eq(orders.id, state.existingRefundOrderId));
-      orderNumber = order?.orderNumber;
-    }
+  let orderNumber: string | undefined;
+  let refund: typeof refunds.$inferSelect | undefined;
+  if (refundId) {
+    const [row] = await db
+      .select({ refund: refunds, order: orders })
+      .from(refunds)
+      .innerJoin(orders, eq(refunds.orderId, orders.id))
+      .where(eq(refunds.id, refundId));
+    if (!row) throw new Error('The requested refund was not found.');
+    refund = row.refund;
+    orderNumber = row.order.orderNumber;
+  } else if (state.existingRefundOrderId) {
+    const [order] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.id, state.existingRefundOrderId));
+    orderNumber = order?.orderNumber;
+  }
+  reply = reply.replace(/[\u2010-\u2015\u2212]/g, '-').replace(/\u00a0/g, ' ');
+  const replyCheckFailures = checkReply(reply, refund?.status ?? null);
+  if (!reply || error !== null || replyCheckFailures.length > 0) {
     reply = templateReply({ outcome, orderNumber, refund });
     usedFallbackReply = true;
   }
@@ -503,6 +507,7 @@ export async function runAgent(
         repairs: steps.filter((step) => step.repaired).length,
         retries,
         usedFallbackReply,
+        replyCheckFailures,
         inputTokens,
         outputTokens,
         latencyMs: Math.round(performance.now() - started),

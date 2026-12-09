@@ -196,6 +196,11 @@ test('budget reached makes no model calls and escalates with its code', async ()
   expect(await testDb.select().from(auditLog)).toHaveLength(1);
 });
 test('same scripted actions produce the same refund decision with either provider', async () => {
+  const requestedFacts = {
+    ...facts,
+    refundScope: 'specific_amount',
+    amountRequestedCents: 1000,
+  };
   const requests = ['lookup_order', 'request_refund'] as const;
   const args = [
     { orderNumber: 'DSP-7001' },
@@ -203,7 +208,7 @@ test('same scripted actions produce the same refund decision with either provide
   ];
   const transport = vi
     .fn<(input: MessageCreateParamsNonStreaming) => Promise<Message>>()
-    .mockResolvedValueOnce(tool('complaint_facts', facts))
+    .mockResolvedValueOnce(tool('complaint_facts', requestedFacts))
     .mockResolvedValueOnce(tool(requests[0], args[0]))
     .mockResolvedValueOnce(tool(requests[1], args[1]))
     .mockResolvedValueOnce(
@@ -212,7 +217,7 @@ test('same scripted actions produce the same refund decision with either provide
       ]),
     );
   const a = await runAgent(await fixture(), new AnthropicClient({ transport }));
-  const otherFacts = { ...facts, orderNumber: 'DSP-7002' };
+  const otherFacts = { ...requestedFacts, orderNumber: 'DSP-7002' };
   const fake = new FakeLlm(
     [JSON.stringify(otherFacts)],
     [
@@ -465,17 +470,15 @@ test('reseeding preserves paid calls and detaches deleted agent run links', asyn
     .values({ complaintId: id })
     .returning();
   if (!run) throw new Error('Expected a run.');
-  await testDb
-    .insert(llmCalls)
-    .values({
-      provider: 'anthropic',
-      model: 'claude-haiku-5-5',
-      inputTokens: 200,
-      outputTokens: 100,
-      costMicroUsd: 70,
-      purpose: 'agent',
-      agentRunId: run.id,
-    });
+  await testDb.insert(llmCalls).values({
+    provider: 'anthropic',
+    model: 'claude-haiku-5-5',
+    inputTokens: 200,
+    outputTokens: 100,
+    costMicroUsd: 70,
+    purpose: 'agent',
+    agentRunId: run.id,
+  });
   const { seedDatabase } = await import('../src/db/seed.js');
   await seedDatabase();
   expect(await testDb.select().from(llmCalls)).toMatchObject([
