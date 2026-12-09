@@ -76,3 +76,45 @@ test('eval target selects EVAL_DATABASE_URL rather than the app URL', async () =
   target.enableEvalDatabase();
   expect(target.databaseConnectionUrl()).toBe(config.EVAL_DATABASE_URL);
 });
+
+test.each([false, true])(
+  'missing eval database reports the exact safe creation command (wrapped: %s)',
+  async (wrapped) => {
+    const { evalSetupErrorMessage } = await import('../src/evals/bootstrap.js');
+    const failure = Object.assign(
+      new Error('private URL postgresql://user:secret@server/db'),
+      { code: '3D000' },
+    );
+    const error = wrapped
+      ? new Error('private query', { cause: failure })
+      : failure;
+    expect(evalSetupErrorMessage(error)).toBe(
+      `The eval database does not exist. Create it once with: docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE dispatch_eval;"'`,
+    );
+  },
+);
+test.each(['28P01', '42501'])(
+  'other Postgres failures report only the safe code %s',
+  async (code) => {
+    const { evalSetupErrorMessage } = await import('../src/evals/bootstrap.js');
+    const error = new Error('private query URL', {
+      cause: Object.assign(new Error('postgresql://user:secret@server/db'), {
+        code,
+      }),
+    });
+    expect(evalSetupErrorMessage(error)).toBe(
+      `The isolated eval could not start. Check EVAL_DATABASE_URL and its migrations. Postgres error code: ${code}.`,
+    );
+  },
+);
+test('untrusted codes and cyclic causes cannot expose error values', async () => {
+  const { evalSetupErrorMessage } = await import('../src/evals/bootstrap.js');
+  const error: { code: string; message: string; cause?: unknown } = {
+    code: 'postgresql://user:secret@server/db',
+    message: 'private',
+  };
+  error.cause = error;
+  expect(evalSetupErrorMessage(error)).toBe(
+    'The isolated eval could not start. Check EVAL_DATABASE_URL and its migrations.',
+  );
+});
