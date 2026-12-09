@@ -2,6 +2,7 @@ import type { CustomerEmail } from '../lib/contracts';
 import { emailDeliveryState } from '../lib/email';
 import { LocalTime } from './local-time';
 const kinds = {
+  approval_needed: 'Approval requested',
   agent_reply: 'Reply to customer',
   refund_paid: 'Refund paid',
   refund_rejected: 'Refund rejected',

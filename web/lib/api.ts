@@ -1,4 +1,5 @@
 import 'server-only';
+import { signInPath } from '../../shared/sign-in-return';
 import { cookies } from 'next/headers';
 import { notFound, redirect } from 'next/navigation';
 import { z } from 'zod';
@@ -20,9 +21,11 @@ async function response(path: string) {
 export async function apiGet<T>(
   path: string,
   schema: z.ZodType<T>,
+  returnTo?: string,
 ): Promise<T> {
   const result = await response(path);
-  if (result.status === 401) redirect('/login');
+  if (result.status === 401)
+    redirect(returnTo ? signInPath(returnTo) : '/login');
   if (result.status === 404) notFound();
   if (!result.ok)
     throw new Error('Application data is temporarily unavailable.');

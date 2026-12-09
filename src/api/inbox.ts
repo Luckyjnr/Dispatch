@@ -271,6 +271,8 @@ export async function complaintDetail(id: string) {
           status: refund.status,
           approvedBy: refund.approvedBy,
           approvedAt: refund.approvedAt,
+          rejectedBy: refund.rejectedBy,
+          rejectedAt: refund.rejectedAt,
           reason: plainRefundReason(refund.reason),
         }
       : null,

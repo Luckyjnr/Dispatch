@@ -7,6 +7,7 @@ export type EmailMessage = {
   to: string;
   subject: string;
   text: string;
+  html?: string;
   messageId: string;
 };
 export interface EmailTransport {
@@ -73,6 +74,7 @@ type ClaimedEmail = {
   toEmail: string;
   subject: string;
   body: string;
+  html: string | null;
   attempts: number;
   status: 'pending' | 'failed';
   createdAt: Date;
@@ -112,7 +114,7 @@ export async function sendPendingEmails({
         SELECT id FROM emails WHERE status = 'pending'
           AND pg_try_advisory_lock(hashtextextended('dispatch-email:' || id::text, 0))
         ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED
-      ) RETURNING id, dedupe_key AS "dedupeKey", to_email AS "toEmail", subject, body, attempts, status, created_at AS "createdAt"
+      ) RETURNING id, dedupe_key AS "dedupeKey", to_email AS "toEmail", subject, body, html, attempts, status, created_at AS "createdAt"
     `,
       [limit],
     );
@@ -135,6 +137,7 @@ export async function sendPendingEmails({
           to: email.toEmail,
           subject: email.subject,
           text: email.body,
+          ...(email.html ? { html: email.html } : {}),
           messageId: `<${email.id}@dispatch.local>`,
         });
       } catch (error) {

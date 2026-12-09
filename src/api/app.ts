@@ -1,3 +1,6 @@
+import { eq } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import { refunds } from '../db/schema.js';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
@@ -43,6 +46,28 @@ export function createApp(
   } = {},
 ) {
   const app = new Hono<ApiEnv>();
+  async function decisionError(id: string, error: unknown): Promise<never> {
+    if (error instanceof RefundError && error.code === 'INVALID_STATUS') {
+      const [refund] = await db
+        .select()
+        .from(refunds)
+        .where(eq(refunds.id, id));
+      if (refund?.rejectedBy)
+        throw new ApiError(
+          409,
+          'INVALID_STATUS',
+          `Already rejected by ${refund.rejectedBy}`,
+        );
+      if (refund?.approvedBy)
+        throw new ApiError(
+          409,
+          'INVALID_STATUS',
+          `Already approved by ${refund.approvedBy}`,
+        );
+    }
+    throw error;
+  }
+
   async function flushEmails() {
     try {
       await sendPendingEmails({ transport: options.emailTransport });
@@ -214,7 +239,11 @@ export function createApp(
     query(c, empty);
     const { id } = validate(idParams, c.req.param());
     await jsonBody(c, empty);
-    await approveRefund(id, c.get('user').email);
+    try {
+      await approveRefund(id, c.get('user').email);
+    } catch (error) {
+      await decisionError(id, error);
+    }
     const gateway =
       options.gateway ??
       (await import('../refunds/stripe-gateway.js')).stripeGateway;
@@ -229,7 +258,9 @@ export function createApp(
     query(c, empty);
     const { id } = validate(idParams, c.req.param());
     await jsonBody(c, empty);
-    const refund = await rejectRefund(id, c.get('user').email);
+    const refund = await rejectRefund(id, c.get('user').email).catch(
+      (error: unknown) => decisionError(id, error),
+    );
     await flushEmails();
     await flushSlack();
     return c.json({ status: refund.status });

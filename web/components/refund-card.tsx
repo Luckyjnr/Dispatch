@@ -15,6 +15,8 @@ export function RefundCard({
     reason: string;
     approvedBy: string | null;
     approvedAt: string | null;
+    rejectedBy: string | null;
+    rejectedAt: string | null;
   } | null;
   role: User['role'];
 }) {
@@ -36,6 +38,17 @@ export function RefundCard({
                 <>
                   {' '}
                   · <LocalTime value={refund.approvedAt} />
+                </>
+              )}
+            </p>
+          )}
+          {refund.rejectedBy && (
+            <p>
+              Rejected by {refund.rejectedBy}
+              {refund.rejectedAt && (
+                <>
+                  {' '}
+                  · <LocalTime value={refund.rejectedAt} />
                 </>
               )}
             </p>

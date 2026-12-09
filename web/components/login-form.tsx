@@ -1,5 +1,6 @@
 'use client';
 
+import { safeSignInReturn } from '../../shared/sign-in-return';
 import { useRef, useState, type SyntheticEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -7,7 +8,7 @@ import { Icon } from './icons';
 import { postJson } from '../lib/client-api';
 import { userSchema } from '../lib/contracts';
 
-export function LoginForm() {
+export function LoginForm({ next = '/dashboard' }: { next?: string }) {
   const router = useRouter();
   const form = useRef<HTMLFormElement>(null);
   const [pending, setPending] = useState<'login' | 'demo' | null>(null);
@@ -30,7 +31,7 @@ export function LoginForm() {
         setError('Sign-in could not be confirmed. Please try again.');
         return;
       }
-      router.replace('/dashboard');
+      router.replace(safeSignInReturn(next));
       router.refresh();
     } catch {
       setError('Could not connect. Check your connection and try again.');

@@ -42,6 +42,7 @@ export const requestRefundTool: AgentTool<z.infer<typeof input>> = {
         },
         {
           requireHumanAfterFailure: true,
+          approvalFacts: ctx.facts,
           amountForOrder(lockedOrder) {
             const facts = ctx.facts;
             const remaining =

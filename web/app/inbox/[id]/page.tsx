@@ -1,3 +1,4 @@
+import { signInPath } from '../../../../shared/sign-in-return';
 import Link from 'next/link';
 import { EmailDelivery, EmailList } from '../../../components/email-delivery';
 import { TraceStep } from '../../../components/trace-steps';
@@ -15,9 +16,9 @@ import { complaintDetailSchema, summarySchema } from '../../../lib/contracts';
 import { money } from '../../../lib/format';
 const loadComplaint = cache(async (id: string) => {
   const user = await currentUser();
-  if (!user) redirect('/login');
+  if (!user) redirect(signInPath(`/inbox/${id}`));
   if (!z.uuid().safeParse(id).success) notFound();
-  return apiGet(`/api/complaints/${id}`, complaintDetailSchema);
+  return apiGet(`/api/complaints/${id}`, complaintDetailSchema, `/inbox/${id}`);
 });
 export async function generateMetadata({
   params,
@@ -33,9 +34,9 @@ export default async function ComplaintPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const user = await currentUser();
-  if (!user) redirect('/login');
   const { id } = await params;
+  const user = await currentUser();
+  if (!user) redirect(signInPath(`/inbox/${id}`));
   if (!z.uuid().safeParse(id).success) notFound();
   const [data, summary] = await Promise.all([
     loadComplaint(id),

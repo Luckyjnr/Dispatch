@@ -1,3 +1,4 @@
+import { safeSignInReturn } from '../../../shared/sign-in-return';
 import { redirect } from 'next/navigation';
 import { Brand } from '../../components/brand';
 import { LoginForm } from '../../components/login-form';
@@ -13,8 +14,13 @@ const feed = [
   'Keeps large refunds for your team',
   'Records every decision',
 ];
-export default async function LoginPage() {
-  if (await currentUser()) redirect('/dashboard');
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string | string[] }>;
+}) {
+  const next = safeSignInReturn((await searchParams).next);
+  if (await currentUser()) redirect(next);
   return (
     <div className="login-page">
       <aside className="login-story">
@@ -47,7 +53,7 @@ export default async function LoginPage() {
         </p>
       </aside>
       <main id="main" className="login-main">
-        <LoginForm />
+        <LoginForm next={next} />
       </main>
     </div>
   );

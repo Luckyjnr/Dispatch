@@ -12,6 +12,7 @@ type EmailInput = Pick<
   | 'toEmail'
   | 'subject'
   | 'body'
+  | 'html'
 >;
 export async function enqueueEmail(
   tx: Transaction,

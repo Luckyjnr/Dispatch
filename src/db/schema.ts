@@ -154,6 +154,8 @@ export const refunds = pgTable(
     decidedBy: actor('decided_by').notNull(),
     approvedBy: text('approved_by'),
     approvedAt: timestamp('approved_at', { withTimezone: true }),
+    rejectedBy: text('rejected_by'),
+    rejectedAt: timestamp('rejected_at', { withTimezone: true }),
     idempotencyKey: text('idempotency_key').notNull(),
     stripeRefundId: text('stripe_refund_id'),
     failureReason: text('failure_reason'),
@@ -250,6 +252,7 @@ export const agentRuns = pgTable(
 );
 
 export const emailKind = pgEnum('email_kind', [
+  'approval_needed',
   'agent_reply',
   'refund_paid',
   'refund_rejected',
@@ -273,6 +276,7 @@ export const emails = pgTable(
     toEmail: text('to_email').notNull(),
     subject: text('subject').notNull(),
     body: text('body').notNull(),
+    html: text('html'),
     status: emailStatus('status').notNull().default('pending'),
     attempts: integer('attempts').notNull().default(0),
     lastErrorCode: text('last_error_code'),

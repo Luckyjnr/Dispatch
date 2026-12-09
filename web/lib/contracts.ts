@@ -108,6 +108,7 @@ export const inboxSchema = z.object({
 });
 export const emailSchema = z.object({
   kind: z.enum([
+    'approval_needed',
     'agent_reply',
     'refund_paid',
     'refund_rejected',
@@ -165,6 +166,8 @@ export const complaintDetailSchema = z.object({
       status: refundResultSchema.shape.status,
       approvedBy: z.string().nullable(),
       approvedAt: z.iso.datetime().nullable(),
+      rejectedBy: z.string().nullable(),
+      rejectedAt: z.iso.datetime().nullable(),
       reason: z.string(),
     })
     .nullable(),

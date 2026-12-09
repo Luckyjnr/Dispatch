@@ -149,12 +149,23 @@ test('viewer cannot approve; admin approves and pays once with the email recorde
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({ status: 'succeeded' });
   expect(gateway.calls).toBe(1);
-  expect(emailTransport.messages).toHaveLength(1);
+  expect(emailTransport.messages).toHaveLength(2);
   const [stored] = await testDb
     .select()
     .from(refunds)
     .where(eq(refunds.id, refund.id));
   expect(stored?.approvedBy).toBe(config.ADMIN_EMAIL);
+  expect(stored?.approvedAt).toBeInstanceOf(Date);
+  const decided = await app.request(
+    `/api/complaints/${refund.complaintId ?? ''}`,
+    { headers: { Cookie: admin } },
+  );
+  expect(await decided.json()).toMatchObject({
+    refund: {
+      approvedBy: config.ADMIN_EMAIL,
+      approvedAt: stored?.approvedAt?.toISOString(),
+    },
+  });
   const [audit] = await testDb
     .select()
     .from(auditLog)
@@ -168,7 +179,10 @@ test('viewer cannot approve; admin approves and pays once with the email recorde
   const again = await post(`/api/refunds/${refund.id}/approve`, {}, admin);
   expect(again.status).toBe(409);
   expect(await again.json()).toMatchObject({
-    error: { code: 'INVALID_STATUS' },
+    error: {
+      code: 'INVALID_STATUS',
+      message: `Already approved by ${config.ADMIN_EMAIL}`,
+    },
   });
   expect(gateway.calls).toBe(1);
 });
@@ -185,6 +199,30 @@ test('reject releases the reservation and never calls the gateway', async () => 
     .where(eq(orders.id, refund.orderId));
   expect(order?.amountRefunded).toBe(0);
   expect(gateway.calls).toBe(0);
+  const [decided] = await testDb
+    .select()
+    .from(refunds)
+    .where(eq(refunds.id, refund.id));
+  expect(decided?.rejectedBy).toBe(config.ADMIN_EMAIL);
+  expect(decided?.rejectedAt).toBeInstanceOf(Date);
+  const stale = await post(`/api/refunds/${refund.id}/approve`, {}, cookie);
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({
+    error: { message: `Already rejected by ${config.ADMIN_EMAIL}` },
+  });
+  const detail = await app.request(
+    `/api/complaints/${refund.complaintId ?? ''}`,
+    {
+      headers: { Cookie: cookie },
+    },
+  );
+  expect(await detail.json()).toMatchObject({
+    refund: {
+      rejectedBy: config.ADMIN_EMAIL,
+      rejectedAt: decided?.rejectedAt?.toISOString(),
+    },
+  });
+
   expect(
     (await post(`/api/refunds/${refund.id}/reject`, {}, cookie)).status,
   ).toBe(409);

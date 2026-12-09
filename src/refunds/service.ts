@@ -3,6 +3,8 @@ import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
 import { db } from '../db/client.js';
 import { auditLog, orders, refunds, slackNotifications } from '../db/schema.js';
+import { enqueueApprovalEmails } from '../email/approval.js';
+import type { ComplaintFacts } from '../agent/complaint-facts.js';
 import { enqueueRefundEmail } from '../email/outbox.js';
 import { enqueueRefundSlack } from '../slack/outbox.js';
 import { logger } from '../lib/logger.js';
@@ -40,6 +42,7 @@ export async function requestRefund(
   },
   options: {
     requireHumanAfterFailure?: boolean;
+    approvalFacts?: Pick<ComplaintFacts, 'issue' | 'summary'>;
     amountForOrder?: (order: typeof orders.$inferSelect) => number;
   } = {},
 ): Promise<typeof refunds.$inferSelect> {
@@ -124,8 +127,10 @@ export async function requestRefund(
           reason: input.reason,
         },
       });
-      if (refund.status === 'pending_approval')
+      if (refund.status === 'pending_approval') {
         await enqueueRefundSlack(tx, refund.id, 'approval_needed');
+        await enqueueApprovalEmails(tx, refund, options.approvalFacts);
+      }
       return refund;
     });
   } catch (err) {
@@ -141,6 +146,7 @@ type Transition = {
   action: string;
   actor: 'human' | 'system';
   approvedBy?: string;
+  rejectedBy?: string;
   stripeRefundId?: string;
   failureReason?: string;
   strict?: boolean;
@@ -186,6 +192,9 @@ async function transitionRefund(
         updatedAt: sql`now()`,
         ...(change.approvedBy !== undefined
           ? { approvedBy: change.approvedBy, approvedAt: sql`now()` }
+          : {}),
+        ...(change.rejectedBy !== undefined
+          ? { rejectedBy: change.rejectedBy, rejectedAt: sql`now()` }
           : {}),
         ...(change.stripeRefundId !== undefined
           ? { stripeRefundId: change.stripeRefundId }
@@ -260,6 +269,7 @@ export async function rejectRefund(
     action: 'refund.rejected',
     actor: 'human',
     strict: true,
+    rejectedBy,
     data: { rejected_by: rejectedBy },
   });
 }
