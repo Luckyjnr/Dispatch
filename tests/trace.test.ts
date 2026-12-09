@@ -147,3 +147,19 @@ test('the legacy reason fallback applies only when kind is absent', () => {
     'Passed to a person: Suspicious message (possible prompt injection)',
   );
 });
+
+test('rule 4 code decision has a plain trace', () => {
+  expect(
+    describeStep(
+      {
+        n: 2,
+        by: 'code',
+        kind: 'already_refunded',
+        tool: 'policy_check',
+        args: { reason: 'Already refunded (policy rule 4).' },
+        result: { ok: true, data: { outcome: 'no_refund' } },
+      },
+      context,
+    ),
+  ).toEqual({ by: 'code', text: 'Already refunded (policy rule 4).' });
+});

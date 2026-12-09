@@ -584,3 +584,63 @@ test('unsafe drafted delivery claim is replaced before saving and emailing', asy
     finalReply: result.reply,
   });
 });
+
+test.each(['succeeded', 'approved', 'processing', 'pending_approval'] as const)(
+  'fully reserved or refunded order (%s) ends after lookup in code',
+  async (status) => {
+    const { complaintId, orderId } = await fixture();
+    const refund = await requestRefund({
+      orderId,
+      amount: 9500,
+      reason: 'Earlier request',
+      decidedBy: 'human',
+    });
+    await testDb
+      .update(refunds)
+      .set({ status })
+      .where(eq(refunds.id, refund.id));
+    const llm = new FakeLlm([facts()], [lookup(), escalate()]);
+    const result = await runAgent(complaintId, llm);
+    expect(result.outcome).toBe('no_refund');
+    expect(result.reply).toBe(
+      'Order DSP-0001 has already been refunded. If something else is wrong, please reply and our team will help.',
+    );
+    expect(llm.chatCalls).toHaveLength(1);
+    expect(result.steps).toHaveLength(2);
+    expect(result.steps[1]).toMatchObject({
+      by: 'code',
+      kind: 'already_refunded',
+      args: { reason: 'Already refunded (policy rule 4).' },
+    });
+    const state = await saved(complaintId);
+    expect(state.escalations).toHaveLength(0);
+    expect(state.run).toMatchObject({
+      outcome: 'no_refund',
+      usedFallbackReply: true,
+      error: null,
+      steps: result.steps,
+    });
+    expect(await testDb.select().from(refunds)).toHaveLength(1);
+  },
+);
+
+test('partly refunded order continues to the model after lookup', async () => {
+  const { complaintId, orderId } = await fixture();
+  await requestRefund({
+    orderId,
+    amount: 2000,
+    reason: 'Earlier request',
+    decidedBy: 'human',
+  });
+  const llm = new FakeLlm(
+    [facts()],
+    [lookup(), text('Your earlier refund is already recorded.')],
+  );
+  const result = await runAgent(complaintId, llm);
+  expect(llm.chatCalls).toHaveLength(2);
+  expect(result.reply).toBe('Your earlier refund is already recorded.');
+  expect(result.steps.some((step) => step.kind === 'already_refunded')).toBe(
+    false,
+  );
+  expect((await saved(complaintId)).escalations).toHaveLength(0);
+});

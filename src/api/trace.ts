@@ -19,6 +19,8 @@ export function describeStep(
   const data = record.safeParse(result.data).data ?? {};
   const order =
     typeof args.orderNumber === 'string' ? args.orderNumber : 'the order';
+  if (step.by === 'code' && step.kind === 'already_refunded')
+    return { by: step.by, text: 'Already refunded (policy rule 4).' };
   let text = `Used ${step.tool}.`;
   if (
     !['lookup_order', 'request_refund', 'escalate_to_human'].includes(step.tool)

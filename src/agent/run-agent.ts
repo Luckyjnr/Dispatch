@@ -37,7 +37,7 @@ export type AgentStep = {
   n: number;
   by: 'agent' | 'code';
   repaired?: true;
-  kind?: 'guardrail';
+  kind?: 'guardrail' | 'already_refunded';
   tool: string;
   args: unknown;
   result: ToolResult;
@@ -85,6 +85,7 @@ export async function runAgent(
   let refundId: string | undefined;
   const state = {
     escalated: false,
+    alreadyRefunded: false,
     existingRefundOrderId: null as string | null,
   };
   let finished = false;
@@ -424,6 +425,32 @@ export async function runAgent(
           content: JSON.stringify(result),
         });
         if (
+          name === 'lookup_order' &&
+          result.ok &&
+          !refundId &&
+          result.data.remainingCents === 0 &&
+          typeof result.data.existingRefund === 'object' &&
+          result.data.existingRefund !== null &&
+          'status' in result.data.existingRefund &&
+          ['succeeded', 'approved', 'processing', 'pending_approval'].includes(
+            String(result.data.existingRefund.status),
+          )
+        ) {
+          const reason = 'Already refunded (policy rule 4).';
+          steps.push({
+            n: steps.length + 1,
+            by: 'code',
+            kind: 'already_refunded',
+            tool: 'policy_check',
+            args: { reason },
+            result: { ok: true, data: { outcome: 'no_refund', reason } },
+            latencyMs: 0,
+          });
+          state.alreadyRefunded = true;
+          finished = true;
+          break;
+        }
+        if (
           name === 'request_refund' &&
           result.ok &&
           result.data.escalated === true
@@ -439,6 +466,7 @@ export async function runAgent(
 
   // Successful actions, not the model's wording, determine the outcome.
   if (refundId) outcome = 'refund_requested';
+  else if (state.alreadyRefunded) outcome = 'no_refund';
   else if (state.escalated)
     outcome =
       extraction.ok && extraction.facts.intent === 'not_a_refund'
