@@ -10,10 +10,7 @@ export const savedStep = z.object({
   result: z.unknown(),
 });
 const record = z.record(z.string(), z.unknown());
-export function describeStep(
-  step: z.infer<typeof savedStep>,
-  context: { approvalThresholdCents: number },
-) {
+export function describeStep(step: z.infer<typeof savedStep>) {
   const args = record.safeParse(step.args).data ?? {};
   const result = record.safeParse(step.result).data ?? {};
   const data = record.safeParse(result.data).data ?? {};
@@ -73,7 +70,7 @@ export function describeStep(
       data.status === 'approved'
         ? 'Approved straight away.'
         : data.status === 'pending_approval'
-          ? `Over ${money(context.approvalThresholdCents).replace('.00', '')}, so it waits for approval.`
+          ? 'Above the approval limit, so it waits for approval.'
           : `Current status: ${(typeof data.status === 'string' ? data.status : 'requested').replaceAll('_', ' ')}.`;
   } else if (step.tool === 'escalate_to_human')
     text = `Passed to a person: ${typeof args.reason === 'string' ? args.reason : 'Needs review'}`;

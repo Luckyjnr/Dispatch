@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
+import { readApprovalThreshold } from '../settings/service.js';
 import { db } from '../db/client.js';
 import { auditLog, orders, refunds, slackNotifications } from '../db/schema.js';
 import { enqueueApprovalEmails } from '../email/approval.js';
@@ -88,11 +89,10 @@ export async function requestRefund(
         throw new RefundError('EXCEEDS_BALANCE');
       }
 
+      const approvalThreshold = await readApprovalThreshold(tx);
       const id = randomUUID();
       const status =
-        amount > config.APPROVAL_THRESHOLD_CENTS
-          ? 'pending_approval'
-          : 'approved';
+        amount > approvalThreshold ? 'pending_approval' : 'approved';
       const [refund] = await tx
         .insert(refunds)
         .values({

@@ -394,3 +394,22 @@ export const llmCalls = pgTable(
     index('llm_calls_agent_run_id_idx').on(table.agentRunId),
   ],
 );
+
+export const settings = pgTable(
+  'settings',
+  {
+    key: text('key').notNull(),
+    value: integer('value').notNull(),
+    updatedBy: text('updated_by').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({ name: 'settings_pkey', columns: [table.key] }),
+    check(
+      'settings_approval_limit_bounds',
+      sql`${table.key} <> 'approval_threshold_cents' OR ${table.value} BETWEEN 5000 AND 500000`,
+    ),
+  ],
+);

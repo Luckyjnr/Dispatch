@@ -1,4 +1,5 @@
-import { sql } from 'drizzle-orm';
+import { ensureSettings } from '../settings/service.js';
+import { ne, sql } from 'drizzle-orm';
 import type { db } from './client.js';
 import {
   slackNotifications,
@@ -26,8 +27,15 @@ export async function resetDemoTables(tx: Transaction) {
     complaints,
     orders,
     customers,
-    auditLog,
   ])
     await tx.execute(sql`DELETE FROM ${table}`);
-  await tx.execute(sql`ALTER TABLE audit_log ALTER COLUMN id RESTART WITH 1`);
+  // The approval limit and its change history survive demo resets.
+  await tx
+    .delete(auditLog)
+    .where(ne(auditLog.action, 'settings.approval_limit_changed'));
+  if (
+    (await tx.select({ id: auditLog.id }).from(auditLog).limit(1)).length === 0
+  )
+    await tx.execute(sql`ALTER TABLE audit_log ALTER COLUMN id RESTART WITH 1`);
+  await ensureSettings(tx);
 }

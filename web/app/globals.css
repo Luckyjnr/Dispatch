@@ -2455,3 +2455,45 @@ svg {
   line-height: 1.7;
   margin-top: 8px;
 }
+
+.settings-content {
+  display: grid;
+  gap: 24px;
+  max-width: 780px;
+}
+.approval-limit-form {
+  margin-top: 24px;
+}
+.approval-limit-form .form-field {
+  max-width: 440px;
+  margin-bottom: 20px;
+}
+.approval-limit-confirm {
+  border-top: 1px solid #ececec;
+  padding-top: 20px;
+}
+.approval-limit-confirm .approval-actions {
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.approval-limit-message {
+  min-height: 1.5em;
+  margin-top: 16px;
+}
+.settings-history {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.settings-history li {
+  border-top: 1px solid #ececec;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.settings-history li:first-child {
+  border-top: 0;
+}
+.settings-history li p + p {
+  color: #5a5a5a;
+  margin-top: 6px;
+}

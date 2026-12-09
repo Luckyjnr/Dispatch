@@ -6,13 +6,12 @@ const future: { label: string; icon: IconName }[] = [
   { label: 'Refunds', icon: 'refunds' },
   { label: 'Agent runs', icon: 'activity' },
   { label: 'Tests', icon: 'tests' },
-  { label: 'Settings', icon: 'settings' },
 ];
 export function Sidebar({
   active = 'overview',
   waiting,
 }: {
-  active?: 'overview' | 'inbox' | 'approvals';
+  active?: 'overview' | 'inbox' | 'approvals' | 'settings';
   waiting?: number;
 }) {
   return (
@@ -53,6 +52,16 @@ export function Sidebar({
                   {waiting}
                 </small>
               )}
+            </Link>
+          </li>
+          <li>
+            <Link
+              href="/settings"
+              className={`sidebar-link${active === 'settings' ? ' active' : ''}`}
+              aria-current={active === 'settings' ? 'page' : undefined}
+            >
+              <Icon name="settings" />
+              Settings
             </Link>
           </li>
           {future.map((item) => (

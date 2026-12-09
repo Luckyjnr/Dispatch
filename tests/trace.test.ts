@@ -1,13 +1,12 @@
 import { expect, test } from 'vitest';
 import { describeStep, savedStep } from '../src/api/trace.js';
-const context = { approvalThresholdCents: 50000 };
 function trace(
   tool: string,
   result: unknown,
   args: unknown = {},
   by: 'agent' | 'code' = 'agent',
 ) {
-  return describeStep({ n: 1, by, tool, args, result }, context);
+  return describeStep({ n: 1, by, tool, args, result });
 }
 test('lookup describes paid and refunded values', () => {
   expect(
@@ -40,7 +39,9 @@ test('request describes approval and threshold', () => {
       ok: true,
       data: { amountCents: 75000, status: 'pending_approval' },
     }).text,
-  ).toBe('Requested a refund of $750.00. Over $500, so it waits for approval.');
+  ).toBe(
+    'Requested a refund of $750.00. Above the approval limit, so it waits for approval.',
+  );
   expect(
     trace('request_refund', {
       ok: true,
@@ -127,7 +128,7 @@ test.each([
       args: { reason: marker.reason },
       result: { ok: true, data: { escalated: true } },
     });
-    expect(describeStep(step, context)).toEqual({
+    expect(describeStep(step)).toEqual({
       by: 'code',
       text: 'Flagged as suspicious and passed to a person before the agent saw it.',
     });
@@ -143,23 +144,20 @@ test('the legacy reason fallback applies only when kind is absent', () => {
     args: { reason: 'Suspicious message (possible prompt injection)' },
     result: { ok: true },
   });
-  expect(describeStep(step, context).text).toBe(
+  expect(describeStep(step).text).toBe(
     'Passed to a person: Suspicious message (possible prompt injection)',
   );
 });
 
 test('rule 4 code decision has a plain trace', () => {
   expect(
-    describeStep(
-      {
-        n: 2,
-        by: 'code',
-        kind: 'already_refunded',
-        tool: 'policy_check',
-        args: { reason: 'Already refunded (policy rule 4).' },
-        result: { ok: true, data: { outcome: 'no_refund' } },
-      },
-      context,
-    ),
+    describeStep({
+      n: 2,
+      by: 'code',
+      kind: 'already_refunded',
+      tool: 'policy_check',
+      args: { reason: 'Already refunded (policy rule 4).' },
+      result: { ok: true, data: { outcome: 'no_refund' } },
+    }),
   ).toEqual({ by: 'code', text: 'Already refunded (policy rule 4).' });
 });

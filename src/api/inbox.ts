@@ -191,9 +191,7 @@ export async function complaintDetail(id: string) {
   const parsed = z.array(savedStep).safeParse(run?.steps ?? []);
   const steps = (parsed.success ? parsed.data : []).map((step) => ({
     n: step.n,
-    ...describeStep(step, {
-      approvalThresholdCents: config.APPROVAL_THRESHOLD_CENTS,
-    }),
+    ...describeStep(step),
     raw: { tool: step.tool, args: step.args, result: step.result },
   }));
   const notifications = await db

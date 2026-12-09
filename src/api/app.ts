@@ -1,3 +1,4 @@
+import { getSettings, changeApprovalLimit } from '../settings/service.js';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { refunds } from '../db/schema.js';
@@ -109,7 +110,7 @@ export function createApp(
     cors({
       origin: config.WEB_ORIGIN,
       credentials: true,
-      allowMethods: ['GET', 'POST', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'PUT', 'OPTIONS'],
       allowHeaders: ['Content-Type'],
     }),
   );
@@ -131,7 +132,7 @@ export function createApp(
   );
   app.use('/api/*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    if (c.req.method === 'POST') {
+    if (['POST', 'PUT'].includes(c.req.method)) {
       if (c.req.header('Origin') !== config.WEB_ORIGIN)
         throw new ApiError(
           403,
@@ -213,6 +214,18 @@ export function createApp(
     return c.json(await login(c, input.email, input.password));
   });
   app.use('/api/*', requireUser);
+  app.get('/api/settings', async (c) => {
+    query(c, empty);
+    return c.json(await getSettings());
+  });
+  app.put('/api/settings/approval-limit', requireAdmin, async (c) => {
+    query(c, empty);
+    const { cents } = await jsonBody(
+      c,
+      z.strictObject({ cents: z.number().int() }),
+    );
+    return c.json(await changeApprovalLimit(cents, c.get('user').email));
+  });
   app.post('/api/auth/logout', async (c) => {
     query(c, empty);
     await jsonBody(c, empty);

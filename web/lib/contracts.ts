@@ -200,3 +200,18 @@ export const complaintDetailSchema = z.object({
   ),
 });
 export type Inbox = z.infer<typeof inboxSchema>;
+
+export const settingsSchema = z.object({
+  approvalThresholdCents: z.number().int().min(5000).max(500000),
+  updatedBy: z.string(),
+  updatedAt: z.iso.datetime(),
+  changes: z.array(
+    z.object({
+      id: z.string(),
+      oldCents: z.number().int(),
+      newCents: z.number().int(),
+      user: z.string(),
+      createdAt: z.iso.datetime(),
+    }),
+  ),
+});
