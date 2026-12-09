@@ -10,7 +10,12 @@ import { users, sessions } from '../db/schema.js';
 import { hashPassword, verifyPassword } from '../auth/passwords.js';
 import { ApiError } from './errors.js';
 
-export type AuthUser = { id: string; email: string; role: 'admin' | 'viewer' };
+export type AuthUser = {
+  id: string;
+  email: string;
+  displayName: string;
+  role: 'admin' | 'viewer';
+};
 export type ApiEnv = {
   Variables: { user: AuthUser; sessionId: string };
   Bindings?: { incoming?: IncomingMessage };
@@ -54,7 +59,7 @@ export async function login(
     maxAge: lifetimeSeconds,
     expires: expiresAt,
   });
-  return { email: user.email, role: user.role };
+  return { displayName: user.displayName, role: user.role };
 }
 
 export const requireUser = createMiddleware<ApiEnv>(async (c, next) => {
@@ -65,6 +70,7 @@ export const requireUser = createMiddleware<ApiEnv>(async (c, next) => {
     .select({
       id: users.id,
       email: users.email,
+      displayName: users.displayName,
       role: users.role,
       sessionId: sessions.id,
     })
@@ -78,7 +84,12 @@ export const requireUser = createMiddleware<ApiEnv>(async (c, next) => {
     );
   if (!row)
     throw new ApiError(401, 'UNAUTHENTICATED', 'Please sign in to continue.');
-  c.set('user', { id: row.id, email: row.email, role: row.role });
+  c.set('user', {
+    id: row.id,
+    email: row.email,
+    displayName: row.displayName,
+    role: row.role,
+  });
   c.set('sessionId', row.sessionId);
   await next();
 });

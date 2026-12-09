@@ -55,6 +55,7 @@ export function refundMessage(
     complaintId: string | null;
     status: string;
     approvedBy: string | null;
+    rejectedBy?: string | null;
   },
   webOrigin: string,
 ): SlackMessage {
@@ -72,9 +73,14 @@ export function refundMessage(
         ? 'Paid once'
         : 'Payment in progress'
       : null;
-  // Stored approvers are emails. Use their recorded account identifier without
-  // sending an email address to Slack; customer/model fields are also redacted.
-  const approver = input.approvedBy?.split('@')[0] ?? 'a team member';
+  const approver =
+    input.approvedBy && !input.approvedBy.includes('@')
+      ? input.approvedBy
+      : 'a team member';
+  const rejecter =
+    input.rejectedBy && !input.rejectedBy.includes('@')
+      ? input.rejectedBy
+      : 'a team member';
   const problem = problemLabel(input.problem);
   const summary = input.summary?.replace(/\s+/g, ' ').trim() ?? '';
   const reason = summary.toLowerCase() === problem.toLowerCase() ? '' : summary;
@@ -97,6 +103,7 @@ export function refundMessage(
       field('Approved by', approver),
       field('Payment', payment ?? 'Payment in progress'),
     );
+  if (kind === 'refund_rejected') fields.push(field('Rejected by', rejecter));
   return {
     text: slackText(
       `${header}. ${payment ? `${payment}. Approved by ${approver}. ` : ''}${input.customerName ?? 'Customer'}. Order ${input.orderNumber}. ${reason}`,

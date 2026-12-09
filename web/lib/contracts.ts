@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 const integer = z.number().int().nonnegative();
 export const userSchema = z.object({
-  email: z.email(),
+  displayName: z.string(),
+  email: z.email().optional(),
   role: z.enum(['admin', 'viewer']),
 });
 export const summarySchema = z.object({
@@ -116,7 +117,7 @@ export const emailSchema = z.object({
   ]),
   subject: z.string(),
   status: z.enum(['pending', 'sent', 'failed']),
-  toEmail: z.email(),
+  toEmail: z.string(),
   attempts: integer,
   lastErrorCode: z.string().nullable(),
   sentAt: z.iso.datetime().nullable(),

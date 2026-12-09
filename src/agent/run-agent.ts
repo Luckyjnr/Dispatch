@@ -1,3 +1,4 @@
+import { demoCreatedAt } from '../db/demo-dates.js';
 import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -74,7 +75,13 @@ export async function runAgent(
   // Persist usage incrementally, including responses that later fail validation.
   await db
     .insert(agentRuns)
-    .values({ id: runId, complaintId: complaint.id, provider, model });
+    .values({
+      id: runId,
+      complaintId: complaint.id,
+      provider,
+      model,
+      createdAt: demoCreatedAt(),
+    });
   let inputTokens = 0;
   let outputTokens = 0;
   let retries = 0;
@@ -514,6 +521,7 @@ export async function runAgent(
       .where(eq(complaints.id, complaint.id));
     if (outcome === 'no_refund')
       await tx.insert(auditLog).values({
+        createdAt: demoCreatedAt(),
         entityType: 'complaint',
         entityId: complaint.id,
         action: 'complaint.already_refunded',

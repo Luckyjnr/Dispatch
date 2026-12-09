@@ -1,3 +1,4 @@
+import { staffDirectory, staffName } from '../auth/staff.js';
 import {
   and,
   count,
@@ -148,8 +149,12 @@ export async function activity(limit: number) {
     )
     .orderBy(desc(auditLog.createdAt), desc(auditLog.id))
     .limit(limit);
+  const directory = await staffDirectory(db);
   return rows.flatMap((row) => {
-    const event = describeActivity(row);
+    const event = describeActivity({
+      ...row,
+      approvedBy: staffName(row.approvedBy, directory),
+    });
     return event
       ? [
           {

@@ -38,6 +38,7 @@ const schema = z
         );
       })
       .default('http://localhost:3000'),
+    ADMIN_DISPLAY_NAME: z.string().trim().min(1).max(80).default('Admin'),
     ADMIN_EMAIL: z.email().trim().toLowerCase(),
     ADMIN_PASSWORD: z.string().min(12).max(1024),
     NODE_ENV: z.enum(['development', 'test', 'production']),

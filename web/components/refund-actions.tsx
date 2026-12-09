@@ -1,4 +1,5 @@
 'use client';
+import { demoReadOnlyNote } from '../content/demo';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { postJson } from '../lib/client-api';
@@ -56,20 +57,17 @@ export function RefundActions({
       router.refresh();
     }
   }
+  if (role === 'viewer')
+    return waiting ? <p className="viewer-note">{demoReadOnlyNote}</p> : null;
   return (
     <div className="refund-controls">
       {waiting && !done && (
         <>
-          {role === 'viewer' && (
-            <p className="viewer-note">
-              Demo accounts can&apos;t approve refunds
-            </p>
-          )}
           <div className="approval-actions">
             <button
               className="button outline"
               type="button"
-              disabled={role !== 'admin' || pending !== null}
+              disabled={pending !== null}
               onClick={() => {
                 void decide('reject');
               }}
@@ -79,7 +77,7 @@ export function RefundActions({
             <button
               className="button dark"
               type="button"
-              disabled={role !== 'admin' || pending !== null}
+              disabled={pending !== null}
               onClick={() => {
                 void decide('approve');
               }}

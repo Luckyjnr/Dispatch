@@ -1,3 +1,4 @@
+import { staffDirectory, staffName } from '../auth/staff.js';
 import { and, desc, eq, ilike, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.js';
@@ -157,6 +158,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
   };
 }
 export async function complaintDetail(id: string) {
+  const directory = await staffDirectory(db);
   const [row] = await db
     .select({ complaint: complaints, customer: customers })
     .from(complaints)
@@ -228,6 +230,10 @@ export async function complaintDetail(id: string) {
     },
     emails: notifications.map(({ dedupeKey, ...email }) => ({
       ...email,
+      toEmail:
+        email.kind === 'approval_needed'
+          ? (staffName(email.toEmail, directory) ?? 'Admin')
+          : email.toEmail,
       isLatestReply: run !== undefined && dedupeKey === `agent-reply:${run.id}`,
     })),
     complaint: {
@@ -267,9 +273,9 @@ export async function complaintDetail(id: string) {
           id: refund.id,
           amount: refund.amount,
           status: refund.status,
-          approvedBy: refund.approvedBy,
+          approvedBy: staffName(refund.approvedBy, directory),
           approvedAt: refund.approvedAt,
-          rejectedBy: refund.rejectedBy,
+          rejectedBy: staffName(refund.rejectedBy, directory),
           rejectedAt: refund.rejectedAt,
           reason: plainRefundReason(refund.reason),
         }

@@ -9,6 +9,7 @@ import {
   complaints,
   refunds,
   slackNotifications,
+  users,
 } from '../src/db/schema.js';
 import {
   requestRefund,
@@ -149,16 +150,16 @@ test('messages escape mentions, redact addresses, bound every text field, and li
 test('approved message says Paid once only for succeeded, and identifies the approving account without its email', () => {
   const paid = refundMessage(
     'refund_approved',
-    { ...messageInput, status: 'succeeded', approvedBy: 'noah@example.test' },
+    { ...messageInput, status: 'succeeded', approvedBy: 'Noah L.' },
     'https://dispatch.example',
   );
   expect(paid.text).toContain('Paid once');
-  expect(paid.text).toContain('Approved by noah');
+  expect(paid.text).toContain('Approved by Noah L.');
   expect(JSON.stringify(paid)).not.toContain('@');
   for (const status of ['approved', 'processing', 'failed']) {
     const message = refundMessage(
       'refund_approved',
-      { ...messageInput, status, approvedBy: 'noah@example.test' },
+      { ...messageInput, status, approvedBy: 'Noah L.' },
       'https://dispatch.example',
     );
     expect(message.text).toContain('Payment in progress');
@@ -166,6 +167,14 @@ test('approved message says Paid once only for succeeded, and identifies the app
   }
 });
 test('sender posts each notification once, and refreshes the approval after payout', async () => {
+  await testDb
+    .insert(users)
+    .values({
+      email: 'noah@example.test',
+      displayName: 'Noah L.',
+      role: 'admin',
+      passwordHash: 'unused-test-hash',
+    });
   const refund = await requestRefund(await fixture());
   await approveRefund(refund.id, 'noah@example.test');
   await executeRefund(refund.id, new FakeGateway());
@@ -189,7 +198,7 @@ test('sender posts each notification once, and refreshes the approval after payo
     .from(slackNotifications)
     .where(eq(slackNotifications.kind, 'refund_approved'));
   expect(JSON.stringify(approved?.payload)).toContain('Paid once');
-  expect(JSON.stringify(approved?.payload)).toContain('Approved by noah');
+  expect(JSON.stringify(approved?.payload)).toContain('Approved by Noah L.');
 });
 test('429 respects bounded retry-after and leaves pending until the fifth failure', async () => {
   await requestRefund(await fixture());

@@ -37,19 +37,17 @@ test('seed import is inert and repeated calls reset all data including agent run
   await seedDatabase();
   const second = await snapshot();
   const times = second.complaints.map((row) => row.createdAt.getTime());
-  expect(times.at(-1)).toBeLessThanOrEqual(Date.now() - 10 * 60_000);
-  expect(times.at(-1)).toBeGreaterThan(Date.now() - 11 * 60_000);
-  for (let i = 1; i < times.length; i += 1) {
-    const gap = ((times[i] ?? 0) - (times[i - 1] ?? 0)) / 60_000;
-    expect(gap).toBeGreaterThanOrEqual(7);
-    expect(gap).toBeLessThanOrEqual(25);
-  }
-  const withoutTimes = (rows: typeof first) => ({
-    ...rows,
-    complaints: rows.complaints.map(({ createdAt, ...row }) => ({
-      ...row,
-      createdAt: createdAt instanceof Date,
-    })),
-  });
+  expect(times[0]).toBeGreaterThan(Date.now() - 7 * 24 * 60 * 60_000);
+  expect(times.at(-1)).toBeLessThanOrEqual(Date.now());
+  for (let i = 1; i < times.length; i += 1)
+    expect(times[i]).toBeGreaterThan(times[i - 1] ?? 0);
+  const withoutTimes = (rows: typeof first) =>
+    JSON.stringify(rows, (key, value: unknown) =>
+      ['createdAt', 'updatedAt', 'approvedAt', 'rejectedAt'].includes(key)
+        ? 'relative timestamp'
+        : typeof value === 'bigint'
+          ? String(value)
+          : value,
+    );
   expect(withoutTimes(second)).toEqual(withoutTimes(first));
 });

@@ -43,9 +43,10 @@ export function describeActivity(row: {
         : null;
     case 'refund.approved': {
       if (row.actor !== 'human') return null;
-      // Approvals store the authenticated person's email; use that identity
-      // verbatim rather than inventing a name from its local part.
-      const person = data.approved_by ?? row.approvedBy ?? 'A person';
+      const person =
+        row.approvedBy && !row.approvedBy.includes('@')
+          ? row.approvedBy
+          : 'A team member';
       return {
         kind: 'approved' as const,
         message: `${person} approved ${name}'s ${amount} refund.`,

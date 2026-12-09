@@ -1,3 +1,5 @@
+import { staffDirectory, staffName } from '../auth/staff.js';
+import { demoCreatedAt } from '../db/demo-dates.js';
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import {
@@ -25,7 +27,7 @@ export async function enqueueSlack(
 ): Promise<number> {
   const rows = await tx
     .insert(slackNotifications)
-    .values(input)
+    .values({ ...input, createdAt: demoCreatedAt() })
     .onConflictDoNothing({ target: slackNotifications.dedupeKey })
     .returning({ id: slackNotifications.id });
   return rows.length;
@@ -53,10 +55,13 @@ export async function currentRefundMessage(
     .where(eq(refunds.id, refundId));
   if (!row)
     throw new Error('The refund for the Slack notification was not found.');
+  const directory = await staffDirectory(reader);
   return refundMessage(
     kind,
     {
       ...row.refund,
+      approvedBy: staffName(row.refund.approvedBy, directory),
+      rejectedBy: staffName(row.refund.rejectedBy, directory),
       customerName: row.customerName,
       orderNumber: row.orderNumber,
       problem: row.issue ?? row.refund.reason,

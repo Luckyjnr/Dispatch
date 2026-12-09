@@ -1,3 +1,4 @@
+import { demoCreatedAt } from '../db/demo-dates.js';
 import type { db } from '../db/client.js';
 import { emails, customers, orders } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
@@ -20,7 +21,7 @@ export async function enqueueEmail(
 ): Promise<void> {
   await tx
     .insert(emails)
-    .values(input)
+    .values({ ...input, createdAt: demoCreatedAt() })
     .onConflictDoNothing({ target: emails.dedupeKey });
 }
 export async function enqueueRefundEmail(

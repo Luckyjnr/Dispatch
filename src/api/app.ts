@@ -1,3 +1,8 @@
+import {
+  staffDirectory,
+  staffName,
+  withoutStaffEmails,
+} from '../auth/staff.js';
 import { getSettings, changeApprovalLimit } from '../settings/service.js';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
@@ -57,13 +62,13 @@ export function createApp(
         throw new ApiError(
           409,
           'INVALID_STATUS',
-          `Already rejected by ${refund.rejectedBy}`,
+          `Already rejected by ${staffName(refund.rejectedBy, await staffDirectory(db)) ?? 'Team member'}`,
         );
       if (refund?.approvedBy)
         throw new ApiError(
           409,
           'INVALID_STATUS',
-          `Already approved by ${refund.approvedBy}`,
+          `Already approved by ${staffName(refund.approvedBy, await staffDirectory(db)) ?? 'Team member'}`,
         );
     }
     throw error;
@@ -214,9 +219,44 @@ export function createApp(
     return c.json(await login(c, input.email, input.password));
   });
   app.use('/api/*', requireUser);
+  app.use('/api/*', async (c, next) => {
+    // Sessions may be opened/closed by viewers; every business write is admin-only.
+    if (
+      !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) &&
+      c.req.path !== '/api/auth/logout' &&
+      c.get('user').role !== 'admin'
+    )
+      throw new ApiError(
+        403,
+        'FORBIDDEN',
+        'Demo account: you can look around but not approve or pay.',
+      );
+    await next();
+    if (!c.res.headers.get('Content-Type')?.includes('application/json'))
+      return;
+    if (c.req.path === '/api/me' && c.get('user').role === 'admin') return;
+    const body: unknown = await c.res.clone().json();
+    const safe = withoutStaffEmails(body, await staffDirectory(db));
+    const headers = new Headers(c.res.headers);
+    headers.delete('Content-Length');
+    c.res = new Response(JSON.stringify(safe), {
+      status: c.res.status,
+      headers,
+    });
+  });
+
   app.get('/api/settings', async (c) => {
     query(c, empty);
-    return c.json(await getSettings());
+    const directory = await staffDirectory(db);
+    const value = await getSettings();
+    return c.json({
+      ...value,
+      updatedBy: staffName(value.updatedBy, directory),
+      changes: value.changes.map((change) => ({
+        ...change,
+        user: staffName(change.user, directory),
+      })),
+    });
   });
   app.put('/api/settings/approval-limit', requireAdmin, async (c) => {
     query(c, empty);
@@ -224,7 +264,16 @@ export function createApp(
       c,
       z.strictObject({ cents: z.number().int() }),
     );
-    return c.json(await changeApprovalLimit(cents, c.get('user').email));
+    const value = await changeApprovalLimit(cents, c.get('user').email);
+    const directory = await staffDirectory(db);
+    return c.json({
+      ...value,
+      updatedBy: staffName(value.updatedBy, directory),
+      changes: value.changes.map((change) => ({
+        ...change,
+        user: staffName(change.user, directory),
+      })),
+    });
   });
   app.post('/api/auth/logout', async (c) => {
     query(c, empty);
@@ -235,7 +284,11 @@ export function createApp(
   app.get('/api/me', (c) => {
     query(c, empty);
     const user = c.get('user');
-    return c.json({ email: user.email, role: user.role });
+    return c.json({
+      displayName: user.displayName,
+      role: user.role,
+      ...(user.role === 'admin' ? { email: user.email } : {}),
+    });
   });
   app.get('/api/dashboard/summary', async (c) => {
     query(c, empty);

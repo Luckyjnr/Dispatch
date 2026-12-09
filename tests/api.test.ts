@@ -91,6 +91,10 @@ test('right login sets a protected cookie and stores only the session token hash
     password: config.ADMIN_PASSWORD,
   });
   expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    displayName: config.ADMIN_DISPLAY_NAME,
+    role: 'admin',
+  });
   const header = response.headers.get('set-cookie') ?? '';
   expect(header).toContain('HttpOnly');
   expect(header).toContain('SameSite=Lax');
@@ -123,7 +127,11 @@ test('me requires a live session, logout revokes it, and expired sessions cannot
     await (
       await app.request('/api/me', { headers: { Cookie: cookie } })
     ).json(),
-  ).toEqual({ email: config.ADMIN_EMAIL, role: 'admin' });
+  ).toEqual({
+    email: config.ADMIN_EMAIL,
+    displayName: config.ADMIN_DISPLAY_NAME,
+    role: 'admin',
+  });
   expect((await post('/api/auth/logout', {}, cookie)).status).toBe(200);
   expect(await testDb.select().from(sessions)).toHaveLength(0);
   expect(
@@ -162,7 +170,7 @@ test('viewer cannot approve; admin approves and pays once with the email recorde
   );
   expect(await decided.json()).toMatchObject({
     refund: {
-      approvedBy: config.ADMIN_EMAIL,
+      approvedBy: config.ADMIN_DISPLAY_NAME,
       approvedAt: stored?.approvedAt?.toISOString(),
     },
   });
@@ -181,7 +189,7 @@ test('viewer cannot approve; admin approves and pays once with the email recorde
   expect(await again.json()).toMatchObject({
     error: {
       code: 'INVALID_STATUS',
-      message: `Already approved by ${config.ADMIN_EMAIL}`,
+      message: `Already approved by ${config.ADMIN_DISPLAY_NAME}`,
     },
   });
   expect(gateway.calls).toBe(1);
@@ -208,7 +216,7 @@ test('reject releases the reservation and never calls the gateway', async () => 
   const stale = await post(`/api/refunds/${refund.id}/approve`, {}, cookie);
   expect(stale.status).toBe(409);
   expect(await stale.json()).toMatchObject({
-    error: { message: `Already rejected by ${config.ADMIN_EMAIL}` },
+    error: { message: `Already rejected by ${config.ADMIN_DISPLAY_NAME}` },
   });
   const detail = await app.request(
     `/api/complaints/${refund.complaintId ?? ''}`,
@@ -218,7 +226,7 @@ test('reject releases the reservation and never calls the gateway', async () => 
   );
   expect(await detail.json()).toMatchObject({
     refund: {
-      rejectedBy: config.ADMIN_EMAIL,
+      rejectedBy: config.ADMIN_DISPLAY_NAME,
       rejectedAt: decided?.rejectedAt?.toISOString(),
     },
   });
@@ -827,4 +835,98 @@ test('approval never waits for Slack retry-after, even when injected options req
   const rows = await testDb.select().from(slackNotifications);
   expect(rows.map((row) => row.attempts).sort()).toEqual([0, 1]);
   expect(rows.every((row) => row.status === 'pending')).toBe(true);
+});
+
+test('demo visitor GET responses show staff names and never the admin email, including raw traces and email metadata', async () => {
+  const admin = await signIn();
+  const refund = await pending();
+  await post(`/api/refunds/${refund.id}/approve`, {}, admin);
+  const [another] = await testDb
+    .select()
+    .from(orders)
+    .where(eq(orders.orderNumber, 'DSP-0007'));
+  if (!another) throw new Error('Missing second seed order');
+  const [complaint] = await testDb
+    .select()
+    .from(complaints)
+    .where(eq(complaints.customerId, another.customerId));
+  const rejected = await requestRefund({
+    orderId: another.id,
+    complaintId: complaint?.id,
+    amount: 60000,
+    reason: 'Damaged',
+    decidedBy: 'agent',
+  });
+  await post(`/api/refunds/${rejected.id}/reject`, {}, admin);
+  const setting = await app.request('/api/settings/approval-limit', {
+    method: 'PUT',
+    headers: {
+      Cookie: admin,
+      Origin: config.WEB_ORIGIN,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ cents: 30000 }),
+  });
+  expect(setting.status).toBe(200);
+  const viewer = await signIn(true);
+  const all = await testDb.select({ id: complaints.id }).from(complaints);
+  for (const path of [
+    '/api/health',
+    '/api/me',
+    '/api/dashboard/summary',
+    '/api/approvals',
+    '/api/activity?limit=100',
+    '/api/complaints',
+    '/api/settings',
+    ...all.map((row) => `/api/complaints/${row.id}`),
+  ]) {
+    const response = await app.request(path, { headers: { Cookie: viewer } });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(body.toLowerCase().includes(config.ADMIN_EMAIL.toLowerCase())).toBe(
+      false,
+    );
+    if (path === '/api/settings' || path === '/api/activity?limit=100')
+      expect(body.includes(config.ADMIN_DISPLAY_NAME)).toBe(true);
+  }
+  const me = await app.request('/api/me', { headers: { Cookie: viewer } });
+  expect(await me.json()).toEqual({
+    displayName: 'Demo viewer',
+    role: 'viewer',
+  });
+});
+
+test('demo account cannot perform any business write, while logout remains available', async () => {
+  const refund = await pending();
+  const viewer = await signIn(true);
+  const before = {
+    refunds: await testDb.select().from(refunds),
+    orders: await testDb.select().from(orders),
+    audit: await testDb.select().from(auditLog),
+  };
+  for (const [method, path, body] of [
+    ['POST', `/api/refunds/${refund.id}/approve`, {}],
+    ['POST', `/api/refunds/${refund.id}/reject`, {}],
+    ['PUT', '/api/settings/approval-limit', { cents: 30000 }],
+    ['POST', '/api/future-business-write', {}],
+    ['DELETE', '/api/future-business-write', {}],
+  ] as const) {
+    const response = await app.request(path, {
+      method,
+      headers: {
+        Cookie: viewer,
+        Origin: config.WEB_ORIGIN,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+    });
+    expect(response.status).toBe(403);
+  }
+  expect({
+    refunds: await testDb.select().from(refunds),
+    orders: await testDb.select().from(orders),
+    audit: await testDb.select().from(auditLog),
+  }).toEqual(before);
+  expect(gateway.calls).toBe(0);
+  expect((await post('/api/auth/logout', {}, viewer)).status).toBe(200);
 });

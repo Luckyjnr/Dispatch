@@ -1,3 +1,4 @@
+import { demoReadOnlyNote } from '../../content/demo';
 import { redirect } from 'next/navigation';
 import { apiGet, currentUser } from '../../lib/api';
 import { settingsSchema, summarySchema } from '../../lib/contracts';
@@ -40,7 +41,7 @@ export default async function SettingsPage() {
             {user.role === 'admin' ? (
               <ApprovalLimitForm cents={settings.approvalThresholdCents} />
             ) : (
-              <p>Only admins can change this.</p>
+              <p>{demoReadOnlyNote} Only admins can change this.</p>
             )}
             <p className="muted">
               {settings.updatedBy === 'system'

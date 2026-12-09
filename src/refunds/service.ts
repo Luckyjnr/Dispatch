@@ -1,3 +1,4 @@
+import { demoCreatedAt } from '../db/demo-dates.js';
 import { randomUUID } from 'node:crypto';
 import { and, eq, notInArray, sql, lt } from 'drizzle-orm';
 import { config } from '../config/env.js';
@@ -97,6 +98,7 @@ export async function requestRefund(
         .insert(refunds)
         .values({
           id,
+          createdAt: demoCreatedAt(),
           orderId: order.id,
           complaintId: input.complaintId,
           amount: amount,
@@ -115,6 +117,7 @@ export async function requestRefund(
         })
         .where(eq(orders.id, order.id));
       await tx.insert(auditLog).values({
+        createdAt: demoCreatedAt(),
         entityType: 'refund',
         entityId: id,
         action: 'refund.requested',
@@ -215,6 +218,7 @@ async function transitionRefund(
         .where(eq(orders.id, refund.orderId));
     }
     await tx.insert(auditLog).values({
+      createdAt: demoCreatedAt(),
       entityType: 'refund',
       entityId: refund.id,
       action: change.action,
@@ -382,6 +386,7 @@ export async function executeRefund(
       .returning();
     if (!refund) return undefined;
     await tx.insert(auditLog).values({
+      createdAt: demoCreatedAt(),
       entityType: 'refund',
       entityId: refund.id,
       action: 'refund.processing',

@@ -1,3 +1,4 @@
+import { demoCreatedAt } from '../../db/demo-dates.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../../db/client.js';
@@ -28,15 +29,14 @@ export const escalateToHumanTool: AgentTool<z.infer<typeof input>> = {
           error: 'COMPLAINT_NOT_FOUND',
           message: 'No complaint was found for this customer.',
         };
-      await tx
-        .insert(auditLog)
-        .values({
-          entityType: 'complaint',
-          entityId: complaint.id,
-          action: 'complaint.escalated',
-          actor: 'agent',
-          data: { reason: args.reason },
-        });
+      await tx.insert(auditLog).values({
+        createdAt: demoCreatedAt(),
+        entityType: 'complaint',
+        entityId: complaint.id,
+        action: 'complaint.escalated',
+        actor: 'agent',
+        data: { reason: args.reason },
+      });
       return { ok: true, data: { escalated: true } };
     });
   },

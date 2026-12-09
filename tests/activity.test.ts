@@ -46,7 +46,8 @@ test('human approval uses the recorded approver, not an inferred identity', () =
       amount: 75000,
       actor: 'human',
       action: 'refund.approved',
-      data: { approved_by: 'Noah' },
+      data: { approved_by: 'noah@example.com' },
+      approvedBy: 'Noah',
     }),
   ).toEqual({
     kind: 'approved',
@@ -59,7 +60,7 @@ test('human approval uses the recorded approver, not an inferred identity', () =
       action: 'refund.approved',
       approvedBy: 'noah@example.com',
     })?.message,
-  ).toBe("noah@example.com approved Ada Okafor's $45.00 refund.");
+  ).toBe("A team member approved Ada Okafor's $45.00 refund.");
 });
 test.each([
   'refund.processing',

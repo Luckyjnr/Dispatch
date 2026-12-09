@@ -1,3 +1,4 @@
+import { demoDates } from './demo-dates.js';
 import { resetDemoTables } from './reset-demo.js';
 import { hashPassword } from '../auth/passwords.js';
 import { resolve } from 'node:path';
@@ -21,8 +22,6 @@ const orderId = (number: number) =>
   `20000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
 const complaintId = (number: number) =>
   `30000000-0000-4000-8000-${String(number).padStart(12, '0')}`;
-const createdAt = new Date('2026-01-01T12:00:00.000Z');
-const refundedAt = new Date('2026-01-02T12:00:00.000Z');
 
 const customerRows = [
   { number: 1, name: 'Ada Okafor', email: 'ada@example.com' },
@@ -36,7 +35,6 @@ const customerRows = [
 ].map(({ number, ...customer }) => ({
   ...customer,
   id: customerId(number),
-  createdAt,
 }));
 
 // All amounts are integer cents, from $10.00 to $900.00.
@@ -69,7 +67,6 @@ const orderRows = [
   amountTotal: amount,
   amountRefunded: number === 5 ? amount : 0,
   stripePaymentIntentId: `pi_seed_dispatch_${String(number).padStart(4, '0')}`,
-  createdAt,
 }));
 
 const complaintRows = [
@@ -195,11 +192,10 @@ const complaintRows = [
   orderNumberMentioned: order,
   body,
   status: 'new' as const,
-  createdAt,
 }));
 
 export async function seedDatabase(): Promise<void> {
-  const seedStartedAt = Date.now();
+  const dates = demoDates(new Date());
   if (config.NODE_ENV === 'production') {
     throw new Error('Refusing to seed the database in production');
   }
@@ -213,25 +209,35 @@ export async function seedDatabase(): Promise<void> {
     // Reset and inserts roll back together if any seed operation fails.
     await resetDemoTables(tx);
     await tx.insert(users).values([
-      { email: config.ADMIN_EMAIL, passwordHash: adminHash, role: 'admin' },
+      {
+        email: config.ADMIN_EMAIL,
+        displayName: config.ADMIN_DISPLAY_NAME,
+        passwordHash: adminHash,
+        role: 'admin',
+      },
       {
         email: 'demo@dispatch.local',
+        displayName: 'Demo viewer',
         passwordHash: viewerHash,
         role: 'viewer',
       },
     ]);
-    await tx.insert(customers).values(customerRows);
-    await tx.insert(orders).values(orderRows);
-    // Stable spacing/order, relative to this seed invocation so the inbox is recent.
-    const newest = seedStartedAt - 10 * 60_000;
-    let timestamp = newest;
-    const timedComplaints = complaintRows.map((row) => ({ ...row }));
-    for (let index = timedComplaints.length - 1; index >= 0; index -= 1) {
-      const row = timedComplaints[index];
-      if (row) row.createdAt = new Date(timestamp);
-      timestamp -= (7 + ((index * 7) % 19)) * 60_000;
-    }
-    await tx.insert(complaints).values(timedComplaints);
+    await tx
+      .insert(customers)
+      .values(
+        customerRows.map((row) => ({ ...row, createdAt: dates.createdAt })),
+      );
+    await tx
+      .insert(orders)
+      .values(orderRows.map((row) => ({ ...row, createdAt: dates.createdAt })));
+    await tx
+      .insert(complaints)
+      .values(
+        complaintRows.map((row, index) => ({
+          ...row,
+          createdAt: dates.complaints[index],
+        })),
+      );
     await tx.insert(refunds).values({
       id: '40000000-0000-4000-8000-000000000001',
       orderId: orderId(5),
@@ -240,15 +246,15 @@ export async function seedDatabase(): Promise<void> {
       currency: 'usd',
       reason:
         'Leaking kettle; full refund completed before the follow-up complaint.',
+      createdAt: dates.refundedAt,
       status: 'succeeded',
       decidedBy: 'human',
       approvedBy: config.ADMIN_EMAIL,
-      approvedAt: refundedAt,
+      approvedAt: dates.refundedAt,
       idempotencyKey: 'seed-dispatch-refund-0005',
       stripeRefundId: 're_seed_dispatch_0005',
       failureReason: null,
-      createdAt,
-      updatedAt: refundedAt,
+      updatedAt: dates.refundedAt,
     });
     await tx.insert(auditLog).values({
       entityType: 'refund',
@@ -256,7 +262,7 @@ export async function seedDatabase(): Promise<void> {
       action: 'refund.succeeded',
       actor: 'human',
       data: { amount: 6000, currency: 'usd', order_number: 'DSP-0005' },
-      createdAt: refundedAt,
+      createdAt: dates.refundedAt,
     });
   });
   logger.info(

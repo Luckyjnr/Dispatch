@@ -40,6 +40,7 @@ function plain(value: string): string {
 export function approvalEmail(
   input: {
     firstName: string;
+    reviewerName?: string;
     orderNumber: string;
     amount: number;
     problem: string;
@@ -51,6 +52,7 @@ export function approvalEmail(
   const amount = money(input.amount);
   const order = plain(input.orderNumber);
   const lines = [
+    `Reviewer: ${plain(input.reviewerName ?? 'Admin')}`,
     `Customer: ${plain(input.firstName)}`,
     `Order: ${order}`,
     `Amount: ${amount}`,
@@ -91,22 +93,27 @@ export async function enqueueApprovalEmails(
       .safeParse(run?.facts);
     if (saved.success) facts = saved.data;
   }
-  const message = approvalEmail(
-    {
-      firstName: row.name?.trim().split(/\s+/)[0] ?? 'Customer',
-      orderNumber: row.orderNumber,
-      amount: refund.amount,
-      problem: facts?.issue ?? 'other',
-      summary: facts?.summary ?? 'No agent summary is available.',
-      complaintId: refund.complaintId,
-    },
-    config.WEB_ORIGIN,
-  );
   const admins = await tx
-    .select({ id: users.id, email: users.email })
+    .select({
+      id: users.id,
+      email: users.email,
+      displayName: users.displayName,
+    })
     .from(users)
     .where(eq(users.role, 'admin'));
-  for (const admin of admins)
+  for (const admin of admins) {
+    const message = approvalEmail(
+      {
+        reviewerName: admin.displayName,
+        firstName: row.name?.trim().split(/\s+/)[0] ?? 'Customer',
+        orderNumber: row.orderNumber,
+        amount: refund.amount,
+        problem: facts?.issue ?? 'other',
+        summary: facts?.summary ?? 'No agent summary is available.',
+        complaintId: refund.complaintId,
+      },
+      config.WEB_ORIGIN,
+    );
     await enqueueEmail(tx, {
       dedupeKey: `approval-email:${refund.id}:${admin.id}`,
       kind: 'approval_needed',
@@ -115,4 +122,5 @@ export async function enqueueApprovalEmails(
       toEmail: admin.email,
       ...message,
     });
+  }
 }

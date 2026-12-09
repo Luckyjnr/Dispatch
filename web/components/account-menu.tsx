@@ -29,11 +29,14 @@ export function AccountMenu({ user }: { user: User }) {
   }
   return (
     <details className="account-menu">
-      <summary aria-label={`Account menu for ${user.email}`}>
-        <span className="avatar account-avatar">{initials(user.email)}</span>
+      <summary aria-label={`Account menu for ${user.displayName}`}>
+        <span className="avatar account-avatar">
+          {initials(user.displayName)}
+        </span>
       </summary>
       <div className="account-popover">
-        <p>{user.email}</p>
+        <p>{user.displayName}</p>
+        {user.role === 'admin' && user.email && <p>{user.email}</p>}
         <span className="eyebrow">{user.role}</span>
         <button
           type="button"

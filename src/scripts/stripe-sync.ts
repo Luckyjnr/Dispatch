@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { stripeSyncOptions } from './stripe-sync-options.js';
 import { asc, eq } from 'drizzle-orm';
 import Stripe from 'stripe';
 import { config } from '../config/env.js';
@@ -36,24 +38,27 @@ function safeError(error: unknown): {
 const syncedPayments = new Map<string, string>();
 
 try {
+  const { fresh } = stripeSyncOptions(process.argv.slice(2));
+  const syncId = randomUUID();
   const orderRows = await db
     .select()
     .from(orders)
     .orderBy(asc(orders.orderNumber));
   const paymentsByOrder = new Map<string, Stripe.PaymentIntent>();
   // The SDK's async iterator follows every page; Search is intentionally unused.
-  for await (const payment of stripe.paymentIntents.list({ limit: 100 })) {
-    const orderId = payment.metadata.order_id;
-    if (
-      orderId &&
-      payment.metadata.source === 'dispatch-seed' &&
-      payment.status === 'succeeded' &&
-      !paymentsByOrder.has(orderId)
-    ) {
-      // Keep the first (newest) match, as the previous per-order lookup did.
-      paymentsByOrder.set(orderId, payment);
+  if (!fresh)
+    for await (const payment of stripe.paymentIntents.list({ limit: 100 })) {
+      const orderId = payment.metadata.order_id;
+      if (
+        orderId &&
+        payment.metadata.source === 'dispatch-seed' &&
+        payment.status === 'succeeded' &&
+        !paymentsByOrder.has(orderId)
+      ) {
+        // Keep the first (newest) match, as the previous per-order lookup did.
+        paymentsByOrder.set(orderId, payment);
+      }
     }
-  }
   for (const order of orderRows) {
     try {
       let payment = paymentsByOrder.get(order.id);
@@ -74,7 +79,11 @@ try {
             source: 'dispatch-seed',
           },
         },
-        { idempotencyKey: `dispatch-seed-payment-${order.id}` },
+        {
+          idempotencyKey: fresh
+            ? `dispatch-demo-payment-${syncId}-${order.id}`
+            : `dispatch-seed-payment-${order.id}`,
+        },
       );
       if (
         payment.livemode ||
@@ -140,7 +149,11 @@ try {
             source: 'dispatch-seed',
           },
         },
-        { idempotencyKey: refund.idempotencyKey },
+        {
+          idempotencyKey: fresh
+            ? `${refund.idempotencyKey}-${syncId}`
+            : refund.idempotencyKey,
+        },
       );
       if (
         stripeRefund.amount !== refund.amount ||
@@ -152,7 +165,12 @@ try {
       }
       await db
         .update(refunds)
-        .set({ stripeRefundId: stripeRefund.id })
+        .set({
+          stripeRefundId: stripeRefund.id,
+          ...(fresh
+            ? { idempotencyKey: `${refund.idempotencyKey}-${syncId}` }
+            : {}),
+        })
         .where(eq(refunds.id, refund.id));
       logger.info(
         { orderNumber: order.orderNumber, action },

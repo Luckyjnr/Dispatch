@@ -126,8 +126,10 @@ test('admin change saves the value and exactly one audit row with old value, new
   expect(response.status).toBe(200);
   expect(await response.json()).toMatchObject({
     approvalThresholdCents: 30000,
-    updatedBy: config.ADMIN_EMAIL,
-    changes: [{ oldCents: 50000, newCents: 30000, user: config.ADMIN_EMAIL }],
+    updatedBy: config.ADMIN_DISPLAY_NAME,
+    changes: [
+      { oldCents: 50000, newCents: 30000, user: config.ADMIN_DISPLAY_NAME },
+    ],
   });
   const [saved] = await testDb.select().from(settings);
   expect(saved).toMatchObject({

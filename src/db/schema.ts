@@ -44,6 +44,7 @@ export const users = pgTable(
     id: uuid('id').defaultRandom().notNull(),
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
+    displayName: text('display_name').notNull().default('Team member'),
     role: userRole('role').notNull(),
     createdAt: createdAt(),
   },
