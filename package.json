@@ -14,6 +14,7 @@
     "web:build": "pnpm --filter @dispatch/web build",
     "web:lint": "pnpm --filter @dispatch/web lint",
     "api:dev": "tsx watch src/api/server.ts",
+    "mcp": "node dist/src/mcp/server.js",
     "api:start": "node dist/src/api/server.js",
     "demo:reset:prod": "pnpm db:migrate:prod && pnpm db:seed:prod --demo-reset && pnpm stripe:sync:prod --fresh && node dist/src/scripts/demo-prepare.js --skip-seed --worker-delivery",
     "demo:prepare": "tsx src/scripts/demo-prepare.ts",
@@ -59,6 +60,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",
     "@hono/node-server": "^2.1.5",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",
     "nodemailer": "^10.4.0",

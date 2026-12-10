@@ -45,10 +45,17 @@ export type AgentStep = {
   latencyMs: number;
 };
 
+export class CaseAlreadyHandledError extends Error {
+  constructor() {
+    super('This case has already been handled. Open it in Dispatch.');
+    this.name = 'CaseAlreadyHandledError';
+  }
+}
+
 export async function runAgent(
   complaintId: string,
   llm: LlmClient,
-  options: { guard?: boolean } = {},
+  options: { guard?: boolean; onlyIfUnhandled?: boolean } = {},
 ): Promise<{
   outcome: AgentOutcome;
   reply: string;
@@ -73,13 +80,30 @@ export async function runAgent(
   let cost = 0;
   const runId = randomUUID();
   // Persist usage incrementally, including responses that later fail validation.
-  await db.insert(agentRuns).values({
+  const initialRun = {
     id: runId,
     complaintId: complaint.id,
     provider,
     model,
     createdAt: demoCreatedAt(),
-  });
+  };
+  if (options.onlyIfUnhandled) {
+    await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ id: complaints.id })
+        .from(complaints)
+        .where(eq(complaints.id, complaint.id))
+        .for('update');
+      if (!locked) throw new Error('The complaint was not found.');
+      const [existing] = await tx
+        .select({ id: agentRuns.id })
+        .from(agentRuns)
+        .where(eq(agentRuns.complaintId, complaint.id))
+        .limit(1);
+      if (existing) throw new CaseAlreadyHandledError();
+      await tx.insert(agentRuns).values(initialRun);
+    });
+  } else await db.insert(agentRuns).values(initialRun);
   let inputTokens = 0;
   let outputTokens = 0;
   let retries = 0;

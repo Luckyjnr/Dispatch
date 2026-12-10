@@ -118,3 +118,13 @@ test('untrusted codes and cyclic causes cannot expose error values', async () =>
     'The isolated eval could not start. Check EVAL_DATABASE_URL and its migrations.',
   );
 });
+
+test('MCP pins the application database and cannot switch to evaluations', async () => {
+  vi.resetModules();
+  const target = await import('../src/db/target.js');
+  target.enableAppDatabase();
+  expect(target.databaseConnectionUrl()).toBe(config.DATABASE_URL);
+  expect(() => {
+    target.enableEvalDatabase();
+  }).toThrow('The application database is required for this process.');
+});

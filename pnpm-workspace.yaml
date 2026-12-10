@@ -2,3 +2,7 @@ packages:
   - web
 allowBuilds:
   esbuild: true
+minimumReleaseAge: 20160
+overrides:
+  '@babel/runtime': 7.29.15
+  standardwebhooks: 1.3.0

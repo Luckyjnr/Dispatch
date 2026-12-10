@@ -1,5 +1,6 @@
 import { config } from '../config/env.js';
 let evalMode = false;
+let appMode = false;
 export function assertEvalDatabaseIsolated(
   databaseUrl: string,
   evalDatabaseUrl: string,
@@ -29,10 +30,21 @@ export function assertEvalDatabaseIsolated(
     );
 }
 export function enableEvalDatabase(): void {
+  if (appMode)
+    throw new Error('The application database is required for this process.');
   assertEvalDatabaseIsolated(config.DATABASE_URL, config.EVAL_DATABASE_URL);
   evalMode = true;
 }
+export function enableAppDatabase(): void {
+  if (evalMode)
+    throw new Error(
+      'Cannot use the application database after enabling evaluations.',
+    );
+  assertEvalDatabaseIsolated(config.DATABASE_URL, config.EVAL_DATABASE_URL);
+  appMode = true;
+}
 export function databaseConnectionUrl(): string {
+  if (appMode) return config.DATABASE_URL;
   if (evalMode) return config.EVAL_DATABASE_URL;
   return config.NODE_ENV === 'test'
     ? config.TEST_DATABASE_URL

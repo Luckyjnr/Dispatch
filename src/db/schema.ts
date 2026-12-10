@@ -32,7 +32,7 @@ export const complaintStatus = pgEnum('complaint_status', [
   'resolved',
   'needs_human',
 ]);
-export const actor = pgEnum('actor', ['agent', 'human', 'system']);
+export const actor = pgEnum('actor', ['agent', 'human', 'system', 'mcp']);
 export const userRole = pgEnum('user_role', ['admin', 'viewer']);
 
 const createdAt = () =>
