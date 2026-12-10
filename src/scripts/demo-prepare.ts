@@ -1,8 +1,9 @@
+import { checkDemoApprovals } from './demo-checks.js';
 import { withDemoTime } from '../db/demo-dates.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { config } from '../config/env.js';
 import { prepareDemoPayments } from '../db/prepare-demo-payments.js';
-import { seedDatabase } from '../db/seed.js';
+import { resetDemoDatabase } from '../db/seed.js';
 import { closeDb, db } from '../db/client.js';
 import { eq } from 'drizzle-orm';
 import { agentRuns, complaints } from '../db/schema.js';
@@ -32,7 +33,7 @@ try {
   providerSettings();
   const llm = createLlmClient();
   if (!skipSeed) {
-    await seedDatabase();
+    await resetDemoDatabase();
     await prepareDemoPayments();
   }
   const rows = await db
@@ -57,6 +58,7 @@ try {
     logger.info(payout, 'Paid approved demo refunds');
     logger.info({ complaint: index + 1 }, 'Prepared demo complaint');
   }
+  await checkDemoApprovals();
   if (workerDelivery)
     logger.info('Demo email and Slack outboxes are ready for the worker.');
   else {

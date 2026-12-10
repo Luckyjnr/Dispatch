@@ -1,3 +1,4 @@
+import { restoreDemoApprovalLimit } from '../settings/service.js';
 import { demoDates } from './demo-dates.js';
 import { resetDemoTables } from './reset-demo.js';
 import { hashPassword } from '../auth/passwords.js';
@@ -194,7 +195,7 @@ const complaintRows = [
   status: 'new' as const,
 }));
 
-export async function seedDatabase(): Promise<void> {
+async function seedWithOptions(resetApprovalLimit: boolean): Promise<void> {
   const dates = demoDates(new Date());
   if (config.NODE_ENV === 'production') {
     throw new Error('Refusing to seed the database in production');
@@ -208,6 +209,7 @@ export async function seedDatabase(): Promise<void> {
     // Explicit table list avoids clearing migration history or unrelated tables.
     // Reset and inserts roll back together if any seed operation fails.
     await resetDemoTables(tx);
+    if (resetApprovalLimit) await restoreDemoApprovalLimit(tx);
     await tx.insert(users).values([
       {
         email: config.ADMIN_EMAIL,
@@ -230,14 +232,12 @@ export async function seedDatabase(): Promise<void> {
     await tx
       .insert(orders)
       .values(orderRows.map((row) => ({ ...row, createdAt: dates.createdAt })));
-    await tx
-      .insert(complaints)
-      .values(
-        complaintRows.map((row, index) => ({
-          ...row,
-          createdAt: dates.complaints[index],
-        })),
-      );
+    await tx.insert(complaints).values(
+      complaintRows.map((row, index) => ({
+        ...row,
+        createdAt: dates.complaints[index],
+      })),
+    );
     await tx.insert(refunds).values({
       id: '40000000-0000-4000-8000-000000000001',
       orderId: orderId(5),
@@ -276,13 +276,24 @@ export async function seedDatabase(): Promise<void> {
   );
 }
 
+export async function seedDatabase(): Promise<void> {
+  await seedWithOptions(false);
+}
+export async function resetDemoDatabase(): Promise<void> {
+  await seedWithOptions(true);
+}
+
 // Importing seedDatabase never seeds or closes the shared pool.
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
   try {
-    await seedDatabase();
+    const args = process.argv.slice(2);
+    if (args.length === 0) await seedDatabase();
+    else if (args.length === 1 && args[0] === '--demo-reset')
+      await resetDemoDatabase();
+    else throw new Error('Usage: pnpm db:seed [--demo-reset].');
   } catch (err) {
     logger.error({ err }, 'Database seed failed');
     process.exitCode = 1;

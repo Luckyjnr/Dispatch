@@ -125,3 +125,32 @@ export async function changeApprovalLimit(cents: number, user: string) {
     return snapshot(tx);
   });
 }
+
+// Called inside the demo seed transaction so fixtures and the policy reset commit together.
+export async function restoreDemoApprovalLimit(tx: Transaction): Promise<void> {
+  const value = config.APPROVAL_THRESHOLD_CENTS;
+  if (value < minimumApprovalLimitCents || value > maximumApprovalLimitCents)
+    throw new Error(
+      'The demo approval limit must be between $50.00 and $5,000.00.',
+    );
+  const [previous] = await tx
+    .select()
+    .from(settings)
+    .where(eq(settings.key, approvalLimitKey))
+    .for('update');
+  if (!previous)
+    throw new Error(
+      'The approval limit has not been initialized. Run database migrations.',
+    );
+  await tx
+    .update(settings)
+    .set({ value, updatedBy: 'Demo reset', updatedAt: new Date() })
+    .where(eq(settings.key, approvalLimitKey));
+  await tx.insert(auditLog).values({
+    entityType: 'settings',
+    entityId: approvalLimitKey,
+    action,
+    actor: 'system',
+    data: { old_value: previous.value, new_value: value, user: 'Demo reset' },
+  });
+}

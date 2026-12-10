@@ -51,4 +51,4 @@ docker compose run --rm api pnpm demo:reset:prod
 
 This compiled-JavaScript command migrates, seeds the same complaint IDs over the last seven days, creates fresh Stripe test payments (so repeated resets can pay again), and runs the agent at a one-second pace for Anthropic or a 15-second pace for Groq. It makes real test-mode Stripe and configured LLM calls; email and Slack stay in their outboxes for the worker to deliver. The viewer login is `demo@dispatch.local` / `dispatch-demo` and cannot change refunds or settings. Only an admin's own account menu shows their full staff email address.
 
-Use this in the demo environment with `NODE_ENV=development`; seeding is still refused when `NODE_ENV=production`. Billing history and the saved approval limit survive resets.
+Use this in the demo environment with `NODE_ENV=development`; seeding is still refused when `NODE_ENV=production`. Billing history survives resets. Demo resets restore `APPROVAL_THRESHOLD_CENTS` and record a settings change by "Demo reset". Regular seeding keeps the saved limit; `demo:prepare --skip-seed` also leaves it alone.

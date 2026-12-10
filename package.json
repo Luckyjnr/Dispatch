@@ -15,7 +15,7 @@
     "web:lint": "pnpm --filter @dispatch/web lint",
     "api:dev": "tsx watch src/api/server.ts",
     "api:start": "node dist/src/api/server.js",
-    "demo:reset:prod": "pnpm db:migrate:prod && pnpm db:seed:prod && pnpm stripe:sync:prod --fresh && node dist/src/scripts/demo-prepare.js --skip-seed --worker-delivery",
+    "demo:reset:prod": "pnpm db:migrate:prod && pnpm db:seed:prod --demo-reset && pnpm stripe:sync:prod --fresh && node dist/src/scripts/demo-prepare.js --skip-seed --worker-delivery",
     "demo:prepare": "tsx src/scripts/demo-prepare.ts",
     "build": "tsc",
     "typecheck": "tsc --noEmit",
