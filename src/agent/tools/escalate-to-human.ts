@@ -1,3 +1,4 @@
+import { escalationReason } from '../escalation-reasons.js';
 import { demoCreatedAt } from '../../db/demo-dates.js';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -12,6 +13,10 @@ export const escalateToHumanTool: AgentTool<z.infer<typeof input>> = {
     'Send this customer’s complaint to a human reviewer with a reason. Use this when the complaint needs human judgment or the tools cannot resolve it.',
   input,
   async run(args, ctx) {
+    const reason = escalationReason(
+      ctx.lastToolError ??
+        (ctx.facts?.suspicious ? 'Suspicious message' : args.reason),
+    );
     return db.transaction(async (tx) => {
       const [complaint] = await tx
         .update(complaints)
@@ -35,9 +40,9 @@ export const escalateToHumanTool: AgentTool<z.infer<typeof input>> = {
         entityId: complaint.id,
         action: 'complaint.escalated',
         actor: 'agent',
-        data: { reason: args.reason },
+        data: { reason },
       });
-      return { ok: true, data: { escalated: true } };
+      return { ok: true, data: { escalated: true, reason } };
     });
   },
 };

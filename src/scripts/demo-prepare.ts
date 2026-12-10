@@ -24,6 +24,7 @@ let llmErrors = 0;
 try {
   const { delayMs, skipSeed, workerDelivery } = demoOptions(
     process.argv.slice(2),
+    config.LLM_PROVIDER,
   );
   if (config.NODE_ENV === 'production')
     throw new Error('Refusing to prepare demo data in production.');

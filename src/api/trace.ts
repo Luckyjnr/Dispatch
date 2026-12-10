@@ -1,3 +1,4 @@
+import { escalationReason } from '../agent/escalation-reasons.js';
 import { z } from 'zod';
 import { money } from './money.js';
 
@@ -18,7 +19,7 @@ export function describeStep(step: z.infer<typeof savedStep>) {
     typeof args.orderNumber === 'string' ? args.orderNumber : 'the order';
   if (step.by === 'code' && step.kind === 'already_refunded')
     return { by: step.by, text: 'Already refunded (policy rule 4).' };
-  let text = `Used ${step.tool}.`;
+  let text = 'Checked the request.';
   if (
     !['lookup_order', 'request_refund', 'escalate_to_human'].includes(step.tool)
   )
@@ -53,9 +54,7 @@ export function describeStep(step: z.infer<typeof savedStep>) {
       REFUND_ALREADY_REQUESTED:
         'Did not escalate because a refund was already requested.',
     };
-    text =
-      errors[String(result.error)] ??
-      `Used ${step.tool}. The action did not complete.`;
+    text = errors[String(result.error)] ?? 'The action could not be completed.';
   } else if (step.tool === 'lookup_order') {
     text = `Looked up ${typeof data.orderNumber === 'string' ? data.orderNumber : order}. Paid ${money(Number(data.totalCents ?? 0))}, `;
     text +=
@@ -63,7 +62,7 @@ export function describeStep(step: z.infer<typeof savedStep>) {
         ? `already refunded ${money(Number(data.refundedCents))}.`
         : 'nothing refunded yet.';
   } else if (step.tool === 'request_refund' && data.escalated === true) {
-    text = `Passed to a person: ${typeof data.reason === 'string' ? data.reason : 'An earlier refund needs review.'}`;
+    text = `Passed to a person: ${escalationReason(data.reason)}`;
   } else if (step.tool === 'request_refund') {
     text = `Requested a refund of ${money(Number(data.amountCents ?? args.amountCents ?? 0))}. `;
     text +=
@@ -73,6 +72,6 @@ export function describeStep(step: z.infer<typeof savedStep>) {
           ? 'Above the approval limit, so it waits for approval.'
           : `Current status: ${(typeof data.status === 'string' ? data.status : 'requested').replaceAll('_', ' ')}.`;
   } else if (step.tool === 'escalate_to_human')
-    text = `Passed to a person: ${typeof args.reason === 'string' ? args.reason : 'Needs review'}`;
+    text = `Passed to a person: ${escalationReason(data.reason ?? args.reason)}`;
   return { by: step.by, text };
 }

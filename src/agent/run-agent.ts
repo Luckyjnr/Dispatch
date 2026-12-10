@@ -73,15 +73,13 @@ export async function runAgent(
   let cost = 0;
   const runId = randomUUID();
   // Persist usage incrementally, including responses that later fail validation.
-  await db
-    .insert(agentRuns)
-    .values({
-      id: runId,
-      complaintId: complaint.id,
-      provider,
-      model,
-      createdAt: demoCreatedAt(),
-    });
+  await db.insert(agentRuns).values({
+    id: runId,
+    complaintId: complaint.id,
+    provider,
+    model,
+    createdAt: demoCreatedAt(),
+  });
   let inputTokens = 0;
   let outputTokens = 0;
   let retries = 0;
@@ -208,6 +206,9 @@ export async function runAgent(
             escalateToHumanTool.input.safeParse(args).success
           ? { ok: true, data: { escalated: true } }
           : await runTool(tool, args, ctx);
+    if (!result.ok) ctx.lastToolError = result.error;
+    else if (tool === 'lookup_order' || tool === 'request_refund')
+      delete ctx.lastToolError;
     steps.push({
       n: steps.length + 1,
       by,

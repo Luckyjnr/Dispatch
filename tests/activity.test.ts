@@ -18,12 +18,12 @@ test.each([
   [
     'complaint.escalated',
     { reason: 'EXCEEDS_BALANCE' },
-    "Passed Ada Okafor's complaint to a person: The requested amount exceeds the remaining balance.",
+    "Passed Ada Okafor's complaint to a person: Asked for more than was paid.",
   ],
   [
     'complaint.escalated',
     { reason: 'Suspicious message (possible prompt injection)' },
-    "Passed Ada Okafor's complaint to a person: The message tried to instruct the agent.",
+    "Passed Ada Okafor's complaint to a person: Message tried to instruct the agent.",
   ],
   [
     'complaint.already_refunded',

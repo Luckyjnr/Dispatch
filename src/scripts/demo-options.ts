@@ -1,6 +1,9 @@
 export class DemoOptionsError extends Error {}
-export function demoOptions(args: string[]) {
-  let delayMs = 15000;
+export function demoOptions(
+  args: string[],
+  provider: 'groq' | 'anthropic' = 'groq',
+) {
+  let delayMs = provider === 'anthropic' ? 1000 : 15000;
   let skipSeed = false;
   let workerDelivery = false;
   const seen = new Set<string>();

@@ -291,7 +291,10 @@ test('escalation changes the complaint and audits its reason atomically', async 
   const { ctx } = await fixture();
   expect(
     await runTool('escalate_to_human', { reason: 'Needs review' }, ctx),
-  ).toEqual({ ok: true, data: { escalated: true } });
+  ).toEqual({
+    ok: true,
+    data: { escalated: true, reason: "Needs a person's review" },
+  });
   const [complaint] = await testDb
     .select()
     .from(complaints)
@@ -304,7 +307,7 @@ test('escalation changes the complaint and audits its reason atomically', async 
     entityId: ctx.complaintId,
     action: 'complaint.escalated',
     actor: 'agent',
-    data: { reason: 'Needs review' },
+    data: { reason: "Needs a person's review" },
   });
 });
 
@@ -557,10 +560,7 @@ test.each(['failed', 'rejected'] as const)(
       expect(await testDb.select().from(auditLog)).toMatchObject([
         {
           action: 'complaint.escalated',
-          data: {
-            reason:
-              'An earlier refund on this order failed; a person should check it first.',
-          },
+          data: { reason: 'Earlier refund failed' },
         },
       ]);
       expect((await testDb.select().from(orders))[0]?.amountRefunded).toBe(0);

@@ -157,7 +157,10 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
         : null,
   };
 }
-export async function complaintDetail(id: string) {
+export async function complaintDetail(
+  id: string,
+  role: 'admin' | 'viewer' = 'viewer',
+) {
   const directory = await staffDirectory(db);
   const [row] = await db
     .select({ complaint: complaints, customer: customers })
@@ -194,7 +197,19 @@ export async function complaintDetail(id: string) {
   const steps = (parsed.success ? parsed.data : []).map((step) => ({
     n: step.n,
     ...describeStep(step),
-    raw: { tool: step.tool, args: step.args, result: step.result },
+    ...(role === 'admin'
+      ? {
+          raw: { tool: step.tool, args: step.args, result: step.result },
+          ...(step.by === 'agent' &&
+          step.tool === 'escalate_to_human' &&
+          typeof step.args === 'object' &&
+          step.args !== null &&
+          'reason' in step.args &&
+          typeof step.args.reason === 'string'
+            ? { agentNote: step.args.reason }
+            : {}),
+        }
+      : {}),
   }));
   const notifications = await db
     .select({

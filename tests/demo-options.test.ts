@@ -22,3 +22,10 @@ test('counts extraction and LLM failures without counting normal template replie
   expect(isLlmRunError(null)).toBe(false);
   expect(isLlmRunError('The agent reached the step limit.')).toBe(false);
 });
+
+test('Anthropic defaults to one second, Groq to fifteen seconds, and explicit delay wins', () => {
+  expect(demoOptions([], 'anthropic').delayMs).toBe(1000);
+  expect(demoOptions([], 'groq').delayMs).toBe(15000);
+  expect(demoOptions(['--delay', '2500'], 'anthropic').delayMs).toBe(2500);
+  expect(demoOptions(['--delay', '0'], 'anthropic').delayMs).toBe(0);
+});

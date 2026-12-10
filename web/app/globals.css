@@ -1168,6 +1168,9 @@ svg {
 .account-menu > summary::-webkit-details-marker {
   display: none;
 }
+.account-menu:not([open]) .account-popover {
+  display: none;
+}
 .account-popover {
   position: absolute;
   z-index: 20;
@@ -2496,4 +2499,11 @@ svg {
 .settings-history li p + p {
   color: #5a5a5a;
   margin-top: 6px;
+}
+
+.agent-note {
+  margin-top: 12px;
+  padding: 14px;
+  background: #f7f7f5;
+  border-radius: 12px;
 }

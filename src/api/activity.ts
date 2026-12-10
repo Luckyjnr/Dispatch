@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { money } from './money.js';
-import { plainRefundReason } from '../../shared/problem-labels.js';
+import { escalationReason } from '../agent/escalation-reasons.js';
 const dataSchema = z.object({
   status: z.string().optional(),
   amount: z.number().int().optional(),
@@ -63,7 +63,7 @@ export function describeActivity(row: {
         message: `${name}'s ${amount} refund payment failed.`,
       };
     case 'complaint.escalated': {
-      const reason = data.reason ? plainEscalationReason(data.reason) : null;
+      const reason = escalationReason(data.reason);
       return {
         kind: 'escalated' as const,
         message: `Passed ${name}'s complaint to a person${reason ? `: ${reason.replace(/[.!?]+$/, '')}` : ''}.`,
@@ -84,21 +84,4 @@ export function describeActivity(row: {
     default:
       return null;
   }
-}
-function plainEscalationReason(reason: string) {
-  const codes: Record<string, string> = {
-    ORDER_NOT_FOUND: 'No matching order was found for this customer',
-    NO_PAYMENT: 'The order has no linked payment',
-    EXCEEDS_BALANCE: 'The requested amount exceeds the remaining balance',
-    ALREADY_REFUNDED: 'The order already has a refund',
-    INVALID_AMOUNT: 'The requested amount was invalid',
-    TOOL_FAILED: 'The complaint needs review',
-    'Suspicious message (possible prompt injection)':
-      'The message tried to instruct the agent',
-  };
-  if (codes[reason]) return codes[reason];
-  return plainRefundReason(reason).replace(
-    /\b[A-Z]{2,}(?:_[A-Z]+)+\b/g,
-    (value) => codes[value] ?? 'the complaint needs review',
-  );
 }

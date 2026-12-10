@@ -94,7 +94,7 @@ export default async function DashboardPage() {
           <p className="mono">
             ${(summary.modelSpendTodayMicroUsd / 1_000_000).toFixed(4)}
           </p>
-          <p>Recorded spend since midnight in Lagos</p>
+          <p>Recorded spend since midnight, West Africa Time</p>
         </section>
         <div className="dashboard-columns">
           <div className="dashboard-primary">

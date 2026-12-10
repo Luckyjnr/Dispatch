@@ -108,9 +108,9 @@ test('escalation, code guard, unknown tool and unknown failure', () => {
     by: 'code',
     text: 'Flagged as suspicious and passed to a person before the agent saw it.',
   });
-  expect(trace('new_tool', { ok: true }).text).toBe('Used new_tool.');
+  expect(trace('new_tool', { ok: true }).text).toBe('Checked the request.');
   expect(trace('new_tool', { ok: false, error: 'new' }).text).toBe(
-    'Used new_tool.',
+    'Checked the request.',
   );
 });
 
@@ -145,7 +145,7 @@ test('the legacy reason fallback applies only when kind is absent', () => {
     result: { ok: true },
   });
   expect(describeStep(step).text).toBe(
-    'Passed to a person: Suspicious message (possible prompt injection)',
+    'Passed to a person: Message tried to instruct the agent',
   );
 });
 

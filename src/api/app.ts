@@ -1,3 +1,4 @@
+import { withoutToolNames } from '../agent/escalation-reasons.js';
 import {
   staffDirectory,
   staffName,
@@ -236,7 +237,9 @@ export function createApp(
       return;
     if (c.req.path === '/api/me' && c.get('user').role === 'admin') return;
     const body: unknown = await c.res.clone().json();
-    const safe = withoutStaffEmails(body, await staffDirectory(db));
+    const named = withoutStaffEmails(body, await staffDirectory(db));
+    const safe =
+      c.get('user').role === 'viewer' ? withoutToolNames(named) : named;
     const headers = new Headers(c.res.headers);
     headers.delete('Content-Length');
     c.res = new Response(JSON.stringify(safe), {
@@ -346,7 +349,7 @@ export function createApp(
   app.get('/api/complaints/:id', async (c) => {
     query(c, empty);
     const { id } = validate(idParams, c.req.param());
-    return c.json(await complaintDetail(id));
+    return c.json(await complaintDetail(id, c.get('user').role));
   });
   return app;
 }

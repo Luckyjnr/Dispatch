@@ -5,6 +5,7 @@ export type ToolContext = {
   complaintId: string;
   customerId: string;
   facts?: ComplaintFacts;
+  lastToolError?: string;
 };
 export interface AgentTool<I> {
   name: string;

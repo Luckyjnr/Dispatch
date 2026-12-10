@@ -613,7 +613,8 @@ test('inbox tabs use the latest run and refund; detail exposes facts and plain t
       {
         n: 1,
         by: 'agent',
-        text: 'Passed to a person: Needs review',
+        text: "Passed to a person: Needs a person's review",
+        agentNote: 'Needs review',
         raw: { tool: 'escalate_to_human' },
       },
     ],
@@ -929,4 +930,83 @@ test('demo account cannot perform any business write, while logout remains avail
   }).toEqual(before);
   expect(gateway.calls).toBe(0);
   expect((await post('/api/auth/logout', {}, viewer)).status).toBe(200);
+});
+
+test('viewer GETs contain neither tool names nor model escalation notes; admins alone get the note and raw trace', async () => {
+  const [complaint] = await testDb
+    .select()
+    .from(complaints)
+    .orderBy(complaints.id)
+    .limit(1);
+  if (!complaint) throw new Error('Missing complaint');
+  const note =
+    'Private model note: lookup_order then request_refund then escalate_to_human.';
+  await testDb
+    .insert(agentRuns)
+    .values({
+      complaintId: complaint.id,
+      outcome: 'escalated',
+      steps: [
+        {
+          n: 1,
+          by: 'agent',
+          tool: 'escalate_to_human',
+          args: { reason: note },
+          result: { ok: true, data: { escalated: true } },
+        },
+      ],
+    });
+  await testDb
+    .insert(auditLog)
+    .values({
+      entityType: 'complaint',
+      entityId: complaint.id,
+      action: 'complaint.escalated',
+      actor: 'agent',
+      data: { reason: note },
+    });
+  const viewer = await signIn(true);
+  for (const path of [
+    '/api/me',
+    '/api/dashboard/summary',
+    '/api/approvals',
+    '/api/activity',
+    '/api/complaints',
+    `/api/complaints/${complaint.id}`,
+    '/api/settings',
+  ]) {
+    const response = await app.request(path, { headers: { Cookie: viewer } });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    for (const tool of ['lookup_order', 'request_refund', 'escalate_to_human'])
+      expect(body.includes(tool)).toBe(false);
+    expect(body.includes(note)).toBe(false);
+  }
+  const response = await app.request(`/api/complaints/${complaint.id}`, {
+    headers: { Cookie: viewer },
+  });
+  expect(await response.json()).toMatchObject({
+    steps: [{ text: "Passed to a person: Needs a person's review" }],
+  });
+  const detail = z
+    .object({ steps: z.array(z.record(z.string(), z.unknown())) })
+    .parse(
+      await (
+        await app.request(`/api/complaints/${complaint.id}`, {
+          headers: { Cookie: viewer },
+        })
+      ).json(),
+    );
+  expect(detail.steps[0]).not.toHaveProperty('agentNote');
+  expect(detail.steps[0]).not.toHaveProperty('raw');
+  const admin = await signIn();
+  expect(
+    await (
+      await app.request(`/api/complaints/${complaint.id}`, {
+        headers: { Cookie: admin },
+      })
+    ).json(),
+  ).toMatchObject({
+    steps: [{ agentNote: note, raw: { tool: 'escalate_to_human' } }],
+  });
 });

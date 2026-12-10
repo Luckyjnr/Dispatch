@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { postJson } from '../lib/client-api';
 import { initials } from '../lib/format';
@@ -8,6 +8,29 @@ import type { User } from '../lib/contracts';
 
 export function AccountMenu({ user }: { user: User }) {
   const router = useRouter();
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    function outside(event: PointerEvent) {
+      if (
+        menu.current &&
+        event.target instanceof Node &&
+        !menu.current.contains(event.target)
+      )
+        menu.current.open = false;
+    }
+    function escape(event: KeyboardEvent) {
+      if (event.key === 'Escape' && menu.current?.open) {
+        menu.current.open = false;
+        menu.current.querySelector('summary')?.focus();
+      }
+    }
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   async function signOut() {
@@ -28,7 +51,7 @@ export function AccountMenu({ user }: { user: User }) {
     }
   }
   return (
-    <details className="account-menu">
+    <details ref={menu} className="account-menu">
       <summary aria-label={`Account menu for ${user.displayName}`}>
         <span className="avatar account-avatar">
           {initials(user.displayName)}

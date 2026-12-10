@@ -192,11 +192,14 @@ export const complaintDetailSchema = z.object({
       n: integer,
       by: z.enum(['agent', 'code']),
       text: z.string(),
-      raw: z.object({
-        tool: z.string(),
-        args: z.unknown(),
-        result: z.unknown(),
-      }),
+      agentNote: z.string().optional(),
+      raw: z
+        .object({
+          tool: z.string(),
+          args: z.unknown(),
+          result: z.unknown(),
+        })
+        .optional(),
     }),
   ),
 });
