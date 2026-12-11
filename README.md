@@ -68,7 +68,7 @@ No `env` entries are needed: the server finds the repository and loads its `.env
 ```json
 {
   "mcpServers": {
-    "dispatch": {
+    "dispatch-refunds": {
       "command": "node",
       "args": ["/absolute/path/to/Dispatch/dist/src/mcp/server.js"]
     }

@@ -11,7 +11,7 @@ export function createMcpServer(options: { llm?: LlmClient } = {}) {
   // Audit invalid calls before application validation, using the low-level request handler.
   // eslint-disable-next-line @typescript-eslint/no-deprecated
   const server = new Server(
-    { name: 'dispatch', version: '0.1.0' },
+    { name: 'dispatch-refunds', version: '0.1.0' },
     { capabilities: { tools: {} } },
   );
   const run = createToolRunner(options);
