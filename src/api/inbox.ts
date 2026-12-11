@@ -85,6 +85,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
         preview: sql<string>`left(${complaints.body}, 140)`,
         status: category.as('inbox_status'),
         amount: latestRefunds.amount,
+        currency: latestRefunds.currency,
         refundStatus: latestRefunds.status,
         createdAt: complaints.createdAt,
         cursorAt: sql<string>`to_char(${complaints.createdAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
@@ -145,6 +146,7 @@ export async function complaintList(input: z.output<typeof inboxQuery>) {
       preview: item.preview,
       status: item.status,
       amount: item.amount,
+      currency: item.currency,
       refundStatus: item.refundStatus,
       createdAt: item.createdAt,
     })),
@@ -261,6 +263,7 @@ export async function complaintDetail(
     order: order
       ? {
           number: order.orderNumber,
+          currency: order.currency,
           paid: order.amountTotal,
           refunded: order.amountRefunded,
           refundedBefore: Math.max(
@@ -287,6 +290,7 @@ export async function complaintDetail(
       ? {
           id: refund.id,
           amount: refund.amount,
+          currency: refund.currency,
           status: refund.status,
           approvedBy: staffName(refund.approvedBy, directory),
           approvedAt: refund.approvedAt,

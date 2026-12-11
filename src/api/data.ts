@@ -89,6 +89,7 @@ export async function pendingApprovals() {
       customerName: customers.name,
       orderNumber: orders.orderNumber,
       amount: refunds.amount,
+      currency: refunds.currency,
       complaintText: complaints.body,
       reason: refunds.reason,
     })

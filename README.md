@@ -68,13 +68,15 @@ No `env` entries are needed: the server finds the repository and loads its `.env
 ```json
 {
   "mcpServers": {
-    "dispatch-refunds": {
+    "refunds-agent": {
       "command": "node",
       "args": ["/absolute/path/to/Dispatch/dist/src/mcp/server.js"]
     }
   }
 }
 ```
+
+Don't use a name containing 'dispatch'. Claude Desktop reserves it and won't load the server in Cowork or Code sessions.
 
 Restart the client after editing its configuration. Dispatch uses stdio locally;
 stdout carries only MCP messages and diagnostic logs go to stderr. It always uses

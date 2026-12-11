@@ -99,6 +99,7 @@ async function caseData(id: string) {
     order: detail.order
       ? {
           number: detail.order.number,
+          currency: detail.order.currency,
           paidCents: detail.order.paid,
           refundedCents: detail.order.refunded,
           leftCents: detail.order.left,
@@ -118,6 +119,7 @@ async function caseData(id: string) {
     refund: detail.refund
       ? {
           amountCents: detail.refund.amount,
+          currency: detail.refund.currency,
           status: statusInfo(detail.refund.status).label,
         }
       : null,
@@ -158,6 +160,7 @@ export function createToolRunner({ llm }: { llm?: LlmClient } = {}) {
             orderNumber: row.orderNumber,
             status: inboxStatusInfo(row.status, row.refundStatus).label,
             amountCents: row.amount,
+            currency: row.currency,
             createdAt: row.createdAt.toISOString(),
           })),
         };
@@ -170,6 +173,7 @@ export function createToolRunner({ llm }: { llm?: LlmClient } = {}) {
             customerFirstName: firstName(row.customerName),
             orderNumber: row.orderNumber,
             amountCents: row.amount,
+            currency: row.currency,
             status: 'Waiting for approval',
             link: new URL(
               row.complaintId

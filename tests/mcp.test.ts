@@ -22,7 +22,7 @@ import { requestRefund } from '../src/refunds/service.js';
 import { testDb } from './db-helper.js';
 import { FakeLlm } from './fakes/fake-llm.js';
 
-async function fixture() {
+async function fixture(currency = 'usd') {
   const customerId = randomUUID(),
     orderId = randomUUID(),
     id = randomUUID();
@@ -34,6 +34,7 @@ async function fixture() {
     customerId,
     orderNumber: 'DSP-0001',
     amountTotal: 75000,
+    currency,
     stripePaymentIntentId: 'pi_fake_mcp',
   });
   await testDb.insert(complaints).values({
@@ -69,6 +70,7 @@ test('protocol exposes only four safe tools and validates input', async () => {
   await server.connect(a);
   await client.connect(b);
   try {
+    expect(client.getServerVersion()?.name).toBe('dispatch-refunds');
     const listing = await client.listTools();
     expect(listing.tools.map((t) => t.name)).toEqual([
       'list_cases',
@@ -88,7 +90,12 @@ test('protocol exposes only four safe tools and validates input', async () => {
     safe(result);
     expect(result.structuredContent).toMatchObject({
       customerFirstName: 'Ada',
-      order: { paidCents: 75000, refundedCents: 0, leftCents: 75000 },
+      order: {
+        currency: 'usd',
+        paidCents: 75000,
+        refundedCents: 0,
+        leftCents: 75000,
+      },
     });
     expect(result.structuredContent).toHaveProperty(
       'customer_message_untrusted',
@@ -99,7 +106,7 @@ test('protocol exposes only four safe tools and validates input', async () => {
     });
     safe(list);
     expect(list.structuredContent).toMatchObject({
-      cases: [{ customerFirstName: 'Ada' }],
+      cases: [{ customerFirstName: 'Ada', amountCents: null, currency: null }],
     });
     expect(
       (await client.callTool({ name: 'list_cases', arguments: { limit: 51 } }))
@@ -125,7 +132,13 @@ test('waiting approvals have human-review links and every call is audited withou
   safe(result);
   expect(result.structuredContent).toMatchObject({
     message: 'Approving is done by a person in Dispatch.',
-    refunds: [{ amountCents: 75000, link: `${config.WEB_ORIGIN}/inbox/${id}` }],
+    refunds: [
+      {
+        amountCents: 75000,
+        currency: 'usd',
+        link: `${config.WEB_ORIGIN}/inbox/${id}`,
+      },
+    ],
   });
   for (const [name, args] of [
     ['get_case', { id, email: 'private@example.test' }],
@@ -276,3 +289,28 @@ test('stdio sends only MCP frames to stdout and diagnostics to stderr', async ()
   expect(await exited).toBe(0);
   expect(stdout).toBe('');
 }, 15000);
+
+test('all refund amounts carry their stored currency, including non-USD refunds', async () => {
+  const { id, orderId } = await fixture('eur');
+  await requestRefund({
+    orderId,
+    complaintId: id,
+    amount: 75000,
+    reason: 'Damaged',
+    decidedBy: 'agent',
+  });
+  const run = createToolRunner();
+  const detail = await run('get_case', { id });
+  expect(detail.structuredContent).toMatchObject({
+    order: { currency: 'eur' },
+    refund: { amountCents: 75000, currency: 'eur' },
+  });
+  const list = await run('list_cases', {});
+  expect(list.structuredContent).toMatchObject({
+    cases: [{ amountCents: 75000, currency: 'eur' }],
+  });
+  const waiting = await run('waiting_for_approval', {});
+  expect(waiting.structuredContent).toMatchObject({
+    refunds: [{ amountCents: 75000, currency: 'eur' }],
+  });
+});
