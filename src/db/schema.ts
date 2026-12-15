@@ -275,6 +275,7 @@ export const emails = pgTable(
     complaintId: uuid('complaint_id'),
     refundId: uuid('refund_id'),
     toEmail: text('to_email').notNull(),
+    providerId: text('provider_id'),
     subject: text('subject').notNull(),
     body: text('body').notNull(),
     html: text('html'),

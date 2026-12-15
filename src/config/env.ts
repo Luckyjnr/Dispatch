@@ -21,6 +21,15 @@ const schema = z
       .url()
       .startsWith('https://hooks.slack.com/services/')
       .optional(),
+    MAIL_PROVIDER: z.enum(['smtp', 'sendbyte']).default('smtp'),
+    SENDBYTE_API_KEY: z
+      .string()
+      .regex(/^sk_(test|live)_.+$/)
+      .optional(),
+    MAIL_REDIRECT_TO: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.email().optional(),
+    ),
     MAIL_HOST: z.string().trim().min(1).default('localhost'),
     MAIL_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
     MAIL_FROM: z
@@ -61,6 +70,24 @@ const schema = z
     STRIPE_SECRET_KEY: z.string().startsWith('sk_test_'),
   })
   .superRefine((value, ctx) => {
+    if (value.MAIL_PROVIDER === 'sendbyte' && !value.SENDBYTE_API_KEY)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SENDBYTE_API_KEY'],
+        message: 'Required when MAIL_PROVIDER is sendbyte',
+      });
+    if (
+      value.SENDBYTE_API_KEY &&
+      ((value.NODE_ENV === 'production' &&
+        value.SENDBYTE_API_KEY.startsWith('sk_test_')) ||
+        (value.NODE_ENV !== 'production' &&
+          value.SENDBYTE_API_KEY.startsWith('sk_live_')))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SENDBYTE_API_KEY'],
+        message: 'Wrong key mode for NODE_ENV',
+      });
     if (value.LLM_PROVIDER === 'anthropic' && !value.ANTHROPIC_API_KEY)
       ctx.addIssue({
         code: 'custom',

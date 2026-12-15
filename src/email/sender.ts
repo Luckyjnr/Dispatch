@@ -1,3 +1,5 @@
+import { SendByteTransport, SendByteTransportError } from './sendbyte.js';
+import { redirectEmail } from './delivery.js';
 import nodemailer from 'nodemailer';
 import { pool } from '../db/client.js';
 import { config } from '../config/env.js';
@@ -24,7 +26,12 @@ export function assertMailHost(host: string, environment: string): void {
       'Outside production the email sender requires MAIL_HOST localhost, 127.0.0.1 or mailpit.',
     );
 }
-function createTransport(): EmailTransport {
+export function createTransport(): EmailTransport {
+  if (config.MAIL_PROVIDER === 'sendbyte') {
+    if (!config.SENDBYTE_API_KEY)
+      throw new SendByteTransportError('SENDBYTE_AUTH');
+    return new SendByteTransport(config.SENDBYTE_API_KEY);
+  }
   assertMailHost(config.MAIL_HOST, config.NODE_ENV);
   return nodemailer.createTransport({
     // Compose exposes SMTP on IPv4 loopback only.
@@ -41,6 +48,7 @@ function createTransport(): EmailTransport {
   });
 }
 export function mailErrorCode(error: unknown): string {
+  if (error instanceof SendByteTransportError) return error.code;
   // Never persist provider responses/messages, recipient details, or bodies.
   const allowed = new Set([
     'ECONNECTION',
@@ -83,7 +91,8 @@ export async function sendPendingEmails({
   limit = 20,
   transport,
 }: { limit?: number; transport?: EmailTransport } = {}) {
-  assertMailHost(config.MAIL_HOST, config.NODE_ENV);
+  if (config.MAIL_PROVIDER === 'smtp')
+    assertMailHost(config.MAIL_HOST, config.NODE_ENV);
   if (!Number.isSafeInteger(limit) || limit < 1)
     throw new Error('Email limit must be a positive integer.');
   const mailer = transport ?? createTransport();
@@ -131,15 +140,28 @@ export async function sendPendingEmails({
         counts.failed += 1;
         continue;
       }
+      let providerId: string | null = null;
       try {
-        await mailer.sendMail({
-          from: config.MAIL_FROM,
-          to: email.toEmail,
-          subject: email.subject,
-          text: email.body,
-          ...(email.html ? { html: email.html } : {}),
-          messageId: `<${email.id}@dispatch.local>`,
-        });
+        const result: unknown = await mailer.sendMail(
+          redirectEmail(
+            {
+              from: config.MAIL_FROM,
+              to: email.toEmail,
+              subject: email.subject,
+              text: email.body,
+              ...(email.html ? { html: email.html } : {}),
+              messageId: `<${email.id}@dispatch.local>`,
+            },
+            config.MAIL_REDIRECT_TO,
+          ),
+        );
+        if (
+          typeof result === 'object' &&
+          result !== null &&
+          'providerId' in result &&
+          typeof result.providerId === 'string'
+        )
+          providerId = result.providerId;
       } catch (error) {
         const code = mailErrorCode(error);
         await client.query(
@@ -158,8 +180,8 @@ export async function sendPendingEmails({
       // pending for recovery; SMTP is at-least-once across a process/DB crash.
       assertConnection();
       await client.query(
-        "UPDATE emails SET status = 'sent', sent_at = now(), last_error_code = null WHERE id = $1",
-        [email.id],
+        "UPDATE emails SET status = 'sent', sent_at = now(), last_error_code = null, provider_id = $2 WHERE id = $1",
+        [email.id, providerId],
       );
       counts.sent += 1;
     }

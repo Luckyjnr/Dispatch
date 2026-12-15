@@ -55,12 +55,14 @@
     "worker:start": "node dist/src/worker/index.js",
     "llm:check": "tsx src/scripts/llm-check.ts",
     "stripe:sync:prod": "node dist/src/scripts/stripe-sync.js",
-    "demo:setup:prod": "pnpm db:migrate:prod && pnpm db:seed:prod && pnpm stripe:sync:prod"
+    "demo:setup:prod": "pnpm db:migrate:prod && pnpm db:seed:prod && pnpm stripe:sync:prod",
+    "email:test": "tsx src/scripts/email-test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "0.137.0",
     "@hono/node-server": "^2.1.5",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@sendbyte/node": "0.3.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",
     "nodemailer": "^10.4.0",

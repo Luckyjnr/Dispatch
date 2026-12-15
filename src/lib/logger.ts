@@ -56,6 +56,7 @@ export const logger = pino(
       'POSTGRES_PASSWORD',
       'STRIPE_SECRET_KEY',
       'ANTHROPIC_API_KEY',
+      'SENDBYTE_API_KEY',
       'LLM_API_KEY',
     ],
     ...(!stderrOnly &&

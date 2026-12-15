@@ -87,3 +87,40 @@ test('Anthropic selection requires its key, reporting the field name only', asyn
   );
   expect(failure.message).not.toContain('sk-ant-');
 });
+
+test('SendByte requires a key and exposes only the configuration field name', async () => {
+  vi.resetModules();
+  vi.stubEnv('MAIL_PROVIDER', 'sendbyte');
+  vi.stubEnv('SENDBYTE_API_KEY', '');
+  await expect(import('../src/config/env.js')).rejects.toThrow(
+    'SENDBYTE_API_KEY',
+  );
+});
+test.each([
+  ['production', 'sk_test_not_real', false],
+  ['development', 'sk_live_not_real', false],
+  ['test', 'sk_live_not_real', false],
+  ['production', 'sk_live_not_real', true],
+  ['development', 'sk_test_not_real', true],
+  ['test', 'sk_test_not_real', true],
+] as const)('SendByte key mode for %s', async (environment, key, valid) => {
+  vi.resetModules();
+  vi.stubEnv('NODE_ENV', environment);
+  vi.stubEnv('MAIL_PROVIDER', 'sendbyte');
+  vi.stubEnv('SENDBYTE_API_KEY', key);
+  const result: unknown = await import('../src/config/env.js').catch(
+    (err: unknown) => err,
+  );
+  if (valid) expect(result).not.toBeInstanceOf(Error);
+  else {
+    expect(result).toBeInstanceOf(Error);
+    expect((result as Error).message).toContain('SENDBYTE_API_KEY');
+    expect((result as Error).message).not.toContain(key);
+  }
+});
+test('an empty demo redirect is disabled', async () => {
+  vi.resetModules();
+  vi.stubEnv('MAIL_REDIRECT_TO', '');
+  const { config } = await import('../src/config/env.js');
+  expect(config.MAIL_REDIRECT_TO).toBeUndefined();
+});
