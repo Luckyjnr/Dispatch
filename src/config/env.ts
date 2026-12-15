@@ -21,6 +21,9 @@ const schema = z
       .url()
       .startsWith('https://hooks.slack.com/services/')
       .optional(),
+    DEMO_MODE: z
+      .stringbool({ truthy: ['true'], falsy: ['false'] })
+      .default(false),
     MAIL_PROVIDER: z.enum(['smtp', 'sendbyte']).default('smtp'),
     SENDBYTE_API_KEY: z
       .string()
@@ -105,6 +108,20 @@ if (!result.success) {
   throw new Error(
     `Invalid or missing environment variables: ${fields.join(', ')}. Check .env.example.`,
   );
+}
+
+if (result.data.NODE_ENV === 'production') {
+  if (
+    result.data.MAIL_PROVIDER === 'sendbyte' &&
+    /\.local\.?\s*>?\s*$/i.test(result.data.MAIL_FROM)
+  )
+    throw new Error(
+      'MAIL_FROM must use your verified SendByte domain in production.',
+    );
+  if (result.data.DEMO_MODE && !result.data.MAIL_REDIRECT_TO)
+    throw new Error(
+      'MAIL_REDIRECT_TO is required when DEMO_MODE is true in production.',
+    );
 }
 
 const evalUrl = new URL(

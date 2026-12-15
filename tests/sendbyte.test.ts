@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { config } from '../src/config/env.js';
 import { afterEach, expect, test, vi } from 'vitest';
-import { SendByteTransport } from '../src/email/sendbyte.js';
+import {
+  SendByteTransport,
+  SendByteTransportError,
+} from '../src/email/sendbyte.js';
 import { redirectEmail } from '../src/email/delivery.js';
 import { mailErrorCode, sendPendingEmails } from '../src/email/sender.js';
 import type { EmailMessage } from '../src/email/sender.js';
@@ -236,3 +239,85 @@ test('SMTP still sends once with its stable Message-ID and the shared redirect',
     { toEmail: message.to, providerId: null, status: 'sent', attempts: 1 },
   ]);
 });
+
+test.each([
+  [401, 'unauthorized', 'SENDBYTE_AUTH'],
+  [422, 'domain_not_verified', 'SENDBYTE_DOMAIN_NOT_VERIFIED'],
+  [400, 'validation_error', 'SENDBYTE_BAD_REQUEST'],
+  [409, 'idempotency_conflict', 'SENDBYTE_IDEMPOTENCY_CONFLICT'],
+] as const)(
+  'permanent SendByte error %s fails immediately and is never retried',
+  async (status, providerCode, code) => {
+    await testDb
+      .insert(emails)
+      .values({
+        dedupeKey: 'permanent',
+        kind: 'agent_reply',
+        toEmail: message.to,
+        subject: message.subject,
+        body: message.text,
+      });
+    const http = vi
+      .fn<typeof fetch>()
+      .mockImplementation(() =>
+        Promise.resolve(response(status, providerCode)),
+      );
+    const transport = new SendByteTransport('sk_test_fake', http);
+    expect(await sendPendingEmails({ transport })).toEqual({
+      sent: 0,
+      pending: 0,
+      failed: 1,
+    });
+    expect(await sendPendingEmails({ transport })).toEqual({
+      sent: 0,
+      pending: 0,
+      failed: 0,
+    });
+    expect(http).toHaveBeenCalledTimes(1);
+    expect(await testDb.select().from(emails)).toMatchObject([
+      { status: 'failed', attempts: 1, lastErrorCode: code },
+    ]);
+  },
+);
+test.each([
+  'SENDBYTE_RATE_LIMITED',
+  'SENDBYTE_SERVER',
+  'SENDBYTE_NETWORK',
+  'ETIMEDOUT',
+] as const)(
+  'transient error %s keeps the normal five-attempt retry limit',
+  async (code) => {
+    await testDb
+      .insert(emails)
+      .values({
+        dedupeKey: 'transient',
+        kind: 'agent_reply',
+        toEmail: message.to,
+        subject: message.subject,
+        body: message.text,
+      });
+    const sendMail = vi
+      .fn()
+      .mockRejectedValue(new SendByteTransportError(code));
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      expect(await sendPendingEmails({ transport: { sendMail } })).toEqual({
+        sent: 0,
+        pending: attempt < 5 ? 1 : 0,
+        failed: attempt === 5 ? 1 : 0,
+      });
+      expect(await testDb.select().from(emails)).toMatchObject([
+        {
+          status: attempt < 5 ? 'pending' : 'failed',
+          attempts: attempt,
+          lastErrorCode: code,
+        },
+      ]);
+    }
+    expect(await sendPendingEmails({ transport: { sendMail } })).toEqual({
+      sent: 0,
+      pending: 0,
+      failed: 0,
+    });
+    expect(sendMail).toHaveBeenCalledTimes(5);
+  },
+);

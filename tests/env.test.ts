@@ -1,5 +1,12 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
+// Vitest already loaded the base environment. Do not restore local values
+// over a test's deliberately missing or invalid configuration.
+vi.mock('node:process', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node:process')>()),
+  loadEnvFile: vi.fn(),
+}));
+
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.resetModules();
@@ -108,6 +115,8 @@ test.each([
   vi.stubEnv('NODE_ENV', environment);
   vi.stubEnv('MAIL_PROVIDER', 'sendbyte');
   vi.stubEnv('SENDBYTE_API_KEY', key);
+  vi.stubEnv('MAIL_FROM', 'Dispatch <refunds@example.test>');
+  vi.stubEnv('DEMO_MODE', 'false');
   const result: unknown = await import('../src/config/env.js').catch(
     (err: unknown) => err,
   );
@@ -124,3 +133,76 @@ test('an empty demo redirect is disabled', async () => {
   const { config } = await import('../src/config/env.js');
   expect(config.MAIL_REDIRECT_TO).toBeUndefined();
 });
+
+test.each([
+  'refunds@dispatch.local',
+  'Dispatch Refunds <refunds@dispatch.local>',
+  'Dispatch <refunds@DISPATCH.LOCAL>',
+])(
+  'production SendByte rejects local sender %s with a fixed safe message',
+  async (from) => {
+    vi.resetModules();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('MAIL_PROVIDER', 'sendbyte');
+    vi.stubEnv('SENDBYTE_API_KEY', 'sk_live_not_real');
+    vi.stubEnv('MAIL_FROM', from);
+    await expect(import('../src/config/env.js')).rejects.toThrow(
+      'MAIL_FROM must use your verified SendByte domain in production.',
+    );
+  },
+);
+test.each([
+  ['production', 'smtp', 'Dispatch <refunds@dispatch.local>'],
+  ['development', 'sendbyte', 'Dispatch <refunds@dispatch.local>'],
+  ['production', 'sendbyte', 'Dispatch <refunds@example.test>'],
+] as const)(
+  'local sender restriction is scoped to production SendByte',
+  async (environment, provider, from) => {
+    vi.resetModules();
+    vi.stubEnv('NODE_ENV', environment);
+    vi.stubEnv('MAIL_PROVIDER', provider);
+    vi.stubEnv(
+      'SENDBYTE_API_KEY',
+      environment === 'production' ? 'sk_live_not_real' : 'sk_test_not_real',
+    );
+    vi.stubEnv('MAIL_FROM', from);
+    vi.stubEnv('DEMO_MODE', 'false');
+    await expect(import('../src/config/env.js')).resolves.toHaveProperty(
+      'config.MAIL_FROM',
+      from,
+    );
+  },
+);
+test.each(['', undefined])(
+  'production demo requires a redirect',
+  async (redirect) => {
+    vi.resetModules();
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('MAIL_PROVIDER', 'smtp');
+    vi.stubEnv('SENDBYTE_API_KEY', undefined);
+    vi.stubEnv('DEMO_MODE', 'true');
+    vi.stubEnv('MAIL_REDIRECT_TO', redirect);
+    await expect(import('../src/config/env.js')).rejects.toThrow(
+      'MAIL_REDIRECT_TO is required when DEMO_MODE is true in production.',
+    );
+  },
+);
+test.each([
+  ['production', 'true', 'demo@example.test', true],
+  ['production', 'false', '', false],
+  ['development', 'true', '', true],
+  ['test', undefined, '', false],
+  ['test', 'false', '', false],
+] as const)(
+  'demo mode parses booleans and permits safe configuration',
+  async (environment, mode, redirect, expected) => {
+    vi.resetModules();
+    vi.stubEnv('NODE_ENV', environment);
+    vi.stubEnv('MAIL_PROVIDER', 'smtp');
+    vi.stubEnv('SENDBYTE_API_KEY', undefined);
+    vi.stubEnv('DEMO_MODE', mode);
+    vi.stubEnv('MAIL_REDIRECT_TO', redirect);
+    const { config } = await import('../src/config/env.js');
+    expect(config.DEMO_MODE).toBe(expected);
+  },
+);

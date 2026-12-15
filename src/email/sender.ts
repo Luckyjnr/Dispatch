@@ -164,15 +164,21 @@ export async function sendPendingEmails({
           providerId = result.providerId;
       } catch (error) {
         const code = mailErrorCode(error);
+        const permanent = new Set([
+          'SENDBYTE_AUTH',
+          'SENDBYTE_DOMAIN_NOT_VERIFIED',
+          'SENDBYTE_BAD_REQUEST',
+          'SENDBYTE_IDEMPOTENCY_CONFLICT',
+        ]).has(code);
         await client.query(
-          "UPDATE emails SET status = CASE WHEN attempts >= 5 THEN 'failed'::email_status ELSE 'pending'::email_status END, last_error_code = $2 WHERE id = $1",
-          [email.id, code],
+          "UPDATE emails SET status = CASE WHEN attempts >= 5 OR $3 THEN 'failed'::email_status ELSE 'pending'::email_status END, last_error_code = $2 WHERE id = $1",
+          [email.id, code, permanent],
         );
         logger.warn(
           { err: { code }, emailId: email.id },
           'Customer email could not be sent',
         );
-        if (email.attempts >= 5) counts.failed += 1;
+        if (permanent || email.attempts >= 5) counts.failed += 1;
         else counts.pending += 1;
         continue;
       }
