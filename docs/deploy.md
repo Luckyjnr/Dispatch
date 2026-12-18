@@ -96,17 +96,48 @@ docker compose -f compose.prod.yml stop web worker api
 docker compose -f compose.prod.yml run --rm --no-deps \
   -e NODE_ENV=development -e MAIL_PROVIDER=smtp api \
   sh -ec 'unset SENDBYTE_API_KEY; node dist/src/db/migrate.js && node dist/src/db/seed.js && node dist/src/scripts/stripe-sync.js'
-docker compose -f compose.prod.yml up -d
 ```
 
 This is destructive demo seeding, not a routine deployment or a real customer
 migration. It does not send SMTP mail, so no Mailpit is needed. The temporary
 process unsets the live SendByte key to satisfy development key-mode validation.
 Normal services retain production mode and redirect every outgoing email. The
-commands seed orders/complaints and Stripe test payments; they do **not** run the
-agent over all complaints. Current `demo:prepare` is also production-guarded;
-do not assume the public demo has agent results until deliberately prepared.
-Never run a reset while visitors or the worker are changing the same database.
+commands seed orders/complaints and Stripe test payments. Before restarting the
+services, prepare the agent decisions and replies in a separate production-mode
+container:
+
+```sh
+docker compose -f compose.prod.yml run --rm --no-deps api \
+  node dist/src/scripts/demo-prepare-prod.js --confirm-public-demo
+docker compose -f compose.prod.yml up -d
+```
+
+Run this after the seed/Stripe sync step above, while web, API and worker remain
+stopped. The command requires `NODE_ENV=production`, `DEMO_MODE=true`, the explicit
+confirmation flag, a Stripe `sk_test_` key, and `MAIL_REDIRECT_TO`. It reads only the
+20 fixed seeded complaints and never resets the database, changes the approval
+limit, or creates payment intents. The normal `demo:prepare` production guard
+remains in place.
+
+It uses Dispatch's real agent, guardrails, database approval limit, daily LLM
+budget and Stripe test-mode refund service. Small approved refunds are paid;
+large requests wait for a person. Existing agent runs are skipped atomically,
+including runs saved with an error, so rerunning does not duplicate decisions,
+refunds or emails. An interrupted payout still in `approved` can be completed on
+rerun; `processing` outcomes belong to the normal worker reconciliation.
+
+When the daily budget is reached, preparation stops cleanly and prints its partial
+summary. If this happens during a complaint, the agent saves its normal safe
+fallback/escalation before stopping. A later invocation can handle the remaining
+unhandled complaints after the budget resets; it does not reprocess saved runs.
+The summary reports newly processed complaints and payouts, current seeded
+requests waiting for approval and escalations, and this invocation's recorded
+LLM cost. Historical demo creation times are preserved; billing uses the real day.
+
+This command never sends email or Slack. It queues the usual outbox entries in
+the normal transactions. After `up -d`, the worker uses the normal sender, which
+redirects every demo email to `MAIL_REDIRECT_TO`; original recipients stay in the
+database. Never run a reset while visitors or the worker are changing the database.
 
 Production containers execute compiled JavaScript with `node`, including one-off
 setup commands. Do not use pnpm inside runtime containers: its dependency checks

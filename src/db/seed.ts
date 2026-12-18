@@ -195,6 +195,10 @@ const complaintRows = [
   status: 'new' as const,
 }));
 
+export const seededComplaintIds: readonly string[] = Object.freeze(
+  complaintRows.map((row) => row.id),
+);
+
 async function seedWithOptions(resetApprovalLimit: boolean): Promise<void> {
   const dates = demoDates(new Date());
   if (config.NODE_ENV === 'production') {
