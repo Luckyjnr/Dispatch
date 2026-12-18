@@ -2,6 +2,8 @@
 
 An AI refunds agent with a dashboard, approval limits, and transactional email and Slack outboxes. Stripe runs in test mode only.
 
+Public demo: https://dispatchrefunds.tech. See [production setup](docs/deploy.md).
+
 ## Run everything
 
 Install Docker Compose and fill in `.env` using `.env.example`. Keep `WEB_ORIGIN=http://localhost:3000` for this local setup. Never commit `.env`.

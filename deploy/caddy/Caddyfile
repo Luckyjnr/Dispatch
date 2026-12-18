@@ -1,4 +1,4 @@
-dispatch.noahlucky.com {
+dispatchrefunds.tech {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -11,6 +11,10 @@ dispatch.noahlucky.com {
 		-X-Powered-By
 	}
 	reverse_proxy dispatch-web:3000
+}
+
+www.dispatchrefunds.tech, dispatch.noahlucky.com {
+	redir https://dispatchrefunds.tech{uri} permanent
 }
 
 # Another project's web service must join proxy, with a unique network alias.

@@ -1,6 +1,6 @@
 # Deploy Dispatch on a shared Ubuntu VPS
 
-Public site: https://dispatch.noahlucky.com. Run projects as `noah` under `/srv`.
+Public site: https://dispatchrefunds.tech. Run projects as `noah` under `/srv`.
 This guide does not change application behavior. Stripe remains in test mode.
 Run commands on the VPS unless a block is labelled Mac.
 
@@ -16,7 +16,9 @@ Run commands on the VPS unless a block is labelled Mac.
    sudo install -d -m 750 -o noah -g noah /srv/dispatch /srv/caddy /srv/backups/dispatch
    ```
 
-3. Point the DNS A record for `dispatch.noahlucky.com` at the VPS. Only publish
+3. Point the DNS A records for `dispatchrefunds.tech`, `www.dispatchrefunds.tech`
+   and `dispatch.noahlucky.com` at the VPS. The latter two permanently redirect to
+   `https://dispatchrefunds.tech`, preserving the path and query string. Only publish
    an AAAA record if IPv6 is configured. Allow SSH and Caddy's TCP 80/443 and UDP
    443 in the VPS/provider firewalls. Do not install another listener on 80/443.
 4. On the Mac, from this repository, copy the shared proxy template and the
@@ -43,12 +45,21 @@ Run commands on the VPS unless a block is labelled Mac.
    Use Docker Compose env-file quoting for values containing `$` (single quotes
    preserve literal values). Never paste a resolved Compose config into logs.
 
-   Keep `NODE_ENV=production`, `WEB_ORIGIN=https://dispatch.noahlucky.com`,
+   Keep `NODE_ENV=production`, `WEB_ORIGIN=https://dispatchrefunds.tech`,
    `MAIL_PROVIDER=sendbyte`, `DEMO_MODE=true`, and a valid `MAIL_REDIRECT_TO` you
    control. SendByte needs a live `sk_live_` key with **send_only** scope and a
    verified `mail.noahlucky.com` sending domain. `MAIL_FROM` must use that domain.
    Stripe must have an `sk_test_` key even though the server runs in production.
    Leave unused optional variables commented out. Do not give backend secrets to web.
+
+   Before seeding, check that no `replace-with` placeholders remain. This command
+   hides the values; fix any reported lines in the server env file before continuing:
+
+   ```sh
+   grep -n 'replace-with' /srv/dispatch/.env | sed 's/=.*/=.../'
+   ```
+
+   No output means none were found. Remove unused commented placeholders too.
 5. Create the proxy network once and start the shared proxy:
 
    ```sh
@@ -69,7 +80,7 @@ Run commands on the VPS unless a block is labelled Mac.
    images, recreates the one-shot migration, starts services, and shows status.
    It never seeds automatically. PostgreSQL must be healthy before migration;
    API/worker wait for successful migration; web waits for API health. Check
-   `curl --fail https://dispatch.noahlucky.com/api/health` after startup.
+   `curl --fail https://dispatchrefunds.tech/api/health` after startup.
 
 ## First demo data
 
@@ -180,9 +191,9 @@ on retaining the original refund IDs and keys.
 ## Stripe test webhook
 
 Use Stripe's **test/sandbox** webhook settings, never live mode. The public base
-URL is `https://dispatch.noahlucky.com`; Caddy forwards API paths through web to
+URL is `https://dispatchrefunds.tech`; Caddy forwards API paths through web to
 API. A future handler could use a destination such as
-`https://dispatch.noahlucky.com/api/stripe/webhook`, with its test signing secret
+`https://dispatchrefunds.tech/api/stripe/webhook`, with its test signing secret
 stored as `STRIPE_WEBHOOK_SECRET` in the server `.env`.
 
 **No Stripe webhook handler or signing-secret validation exists in the current
