@@ -416,7 +416,10 @@ test('approvals, activity, inbox and health have safe typed responses and valida
     (await post(`/api/refunds/${refund.id}/approve`, { extra: true }, cookie))
       .status,
   ).toBe(400);
-  expect(await (await app.request('/api/health')).json()).toEqual({ ok: true });
+  expect(await (await app.request('/api/health')).json()).toEqual({
+    ok: true,
+    version: null,
+  });
 });
 
 test('unexpected errors never return driver, provider or holdout details', async () => {

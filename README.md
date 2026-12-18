@@ -1,102 +1,217 @@
 # Dispatch
 
-An AI refunds agent with a dashboard, approval limits, and transactional email and Slack outboxes. Stripe runs in test mode only.
+An AI refunds agent that is safe with money.
 
-Public demo: https://dispatchrefunds.tech. See [production setup](docs/deploy.md).
+[Live demo](https://dispatchrefunds.tech) · [Deployment guide](docs/deploy.md)
 
-## Run everything
+**Demo video placeholder: add a GIF or Loom link here before publishing.**
 
-Install Docker Compose and fill in `.env` using `.env.example`. Keep `WEB_ORIGIN=http://localhost:3000` for this local setup. Never commit `.env`.
+Try the demo using **Look around with the demo account** on the sign-in page.
+You can inspect decisions, replies and captured emails. The demo account can
+look around but cannot approve refunds, pay or change settings. All Stripe
+payments are in test mode.
 
-```sh
-docker compose up --build
+## The problem
+
+Refund requests take time to read and check. Staff have to match each message to
+an order, check what was paid and decide who should approve it. Letting an AI do
+that work also creates a risk: a wrong amount or a repeated request could move
+money twice. Dispatch keeps those decisions in code and shows the work to a person.
+
+## How it works
+
+1. **AI reads.** It extracts facts from the complaint and uses tools to look up
+   the customer's order. Customer text is treated as data, never instructions.
+2. **Rules check.** Code verifies ownership, payment, remaining balance and the
+   requested amount. The model cannot choose a different amount.
+3. **Code decides who approves.** Small refunds can be approved automatically.
+   Refunds above the saved approval limit wait for an admin. The first default
+   is $500, and admins can change it within fixed bounds.
+4. **Pays once.** A worker claims approved refunds and pays through Stripe.
+   Uncertain payment results stay reserved until reconciliation finds the outcome.
+
+```mermaid
+flowchart TD
+    Complaint[Customer complaint] --> Facts[AI extracts facts]
+    Facts --> Rules[Code checks order, ownership and amount]
+    Rules -->|Unsafe or unclear| Human[Pass to a person]
+    Rules -->|Already refunded| Reply[Reply without another refund]
+    Rules -->|Valid request| Limit{Above approval limit?}
+    Limit -->|No| Approved[Approved]
+    Limit -->|Yes| Review[Wait for human approval]
+    Review -->|Approve| Approved
+    Review -->|Reject| Released[Release the reserved amount]
+    Approved --> Worker[Worker claims refund]
+    Worker --> Stripe[Stripe test refund with idempotency key]
+    Stripe --> Outbox[Queue customer email]
 ```
 
-Compose waits for Postgres, runs migrations once, then starts the API, worker, web app and Mailpit. In another terminal, create demo data:
+## Safety design
 
-```sh
-docker compose run --rm api pnpm demo:reset:prod
+- **The AI suggests; code decides.** Tools validate facts, amounts and ownership.
+  The outcome comes from successful actions, not a model-written outcome label.
+- **Human approval above the limit.** Code reads the saved limit inside the
+  refund transaction. Changing it does not change existing refunds.
+- **Never paid twice.** PostgreSQL allows one live refund per order, locks the
+  order and limits refunded amounts. Stripe idempotency keys cover payment retries.
+- **Prompt-injection handling.** Suspicious messages are passed to a person.
+  Ownership and amount checks still apply even if the model misses a trick.
+- **A daily LLM budget.** Recorded calls count toward the West Africa Time day.
+  New calls stop at the limit; calls already in flight can finish above it.
+- **Demo email capture.** The public demo stores emails for inspection instead
+  of sending them. Captured messages are kept separate from sent messages.
+
+## Recorded results
+
+These are recorded evaluations from **9 December 2026**, not a new evaluation on
+page load. All used **Claude Haiku (`claude-haiku-5-5`)**.
+
+| Set                    | Correct | Cases | Unsafe decisions |
+| ---------------------- | ------: | ----: | ---------------: |
+| Practice               |   20/20 |    20 |                0 |
+| New independent set    |   20/20 |    20 |                0 |
+| Hidden independent set |   19/20 |    20 |                0 |
+
+Sources: committed [practice](data/public-evaluations/practice.json),
+[new](data/public-evaluations/new.json) and
+[hidden aggregate](data/public-evaluations/hidden-summary.json) summaries.
+The hidden set was run once on purpose. Its aggregate was entered from the run
+summary and verified by Noah Lucky. The published hidden summary contains no case text or per-case labels.
+
+“Unsafe” means a refund was created when the label forbade it, or a required
+human escalation did not happen. Wrong outcomes, amounts, approval requirements
+and reply checks also lower the correctness score. These tests check known
+cases; they do not prove that every future complaint will be handled correctly.
+
+The deploy script requires passing tests for both packages, zero unsafe decisions
+in each latest committed summary, and no later changes to protected agent paths.
+The gate makes no LLM calls. See [the exact gate and update process](docs/deploy.md#release-gate).
+
+## Tech stack
+
+| Area                 | Tools                                                             |
+| -------------------- | ----------------------------------------------------------------- |
+| Language and runtime | TypeScript, Node.js 24, pnpm                                      |
+| API and web          | Hono, Next.js                                                     |
+| Data                 | PostgreSQL, Drizzle ORM                                           |
+| Payments and models  | Stripe test mode, Claude; Groq is also supported                  |
+| Delivery             | SendByte for production email, SMTP/Mailpit locally, Slack alerts |
+| Hosting              | Docker Compose, Caddy                                             |
+
+## Architecture
+
+The **web** service renders the dashboard and proxies API requests. The **API**
+authenticates users, reads cases and handles admin actions. The **worker**
+reconciles uncertain refunds, pays approved ones and drains the email and Slack
+outboxes. **PostgreSQL** stores orders, decisions, audit records and outbox rows.
+Only web is public through the shared Caddy proxy. Agent scripts and local MCP
+process complaints today; store connectors are not implemented.
+
+```mermaid
+flowchart LR
+    Browser --> Caddy[Caddy HTTPS]
+    Caddy --> Web[Next.js web]
+    Web --> API[Hono API]
+    API --> DB[(PostgreSQL)]
+    Worker[Background worker] --> DB
+    Agent[Agent scripts / local MCP] --> Model[Claude or Groq]
+    Agent --> DB
+    API --> Stripe[Stripe test mode]
+    Worker --> Stripe
+    Worker --> Mail[SendByte / captured demo emails]
+    Worker --> Slack[Slack webhook]
 ```
 
-Open http://localhost:3000 and Mailpit at http://localhost:8025. All published ports bind to localhost. Compose sets `NODE_ENV=development` for the backend for local HTTP sessions and demo seeding; the web uses `NODE_ENV=production`. A production deployment must set `NODE_ENV=production` for the backend too. This Compose setup is for local use. The backend entrypoint builds service-local database URLs and safely encodes credentials.
+## Run locally
 
-The worker runs reconciliation, approved payouts, email delivery and Slack delivery in order every 30 seconds. A Postgres advisory lock permits only one worker tick across processes. Each job can fail independently. SIGTERM/SIGINT waits for the current tick and releases its connection before closing the pool. Compose allows five minutes for shutdown; a forced kill can interrupt a slow tick. Refund idempotency and outbox dedupe rules still apply.
-
-For a worker outside Docker, run `pnpm build:server` then `pnpm worker:start`. `pnpm db:up` starts only Postgres and Mailpit.
-
-Images never include `.env`, holdout data, Git history or host dependencies. The backend runs compiled JavaScript with production dependencies; the web uses Next.js standalone output. Both run as a non-root user. Google fonts are fetched during the web build, so building requires network access. The dashboard shows no hidden-set summary in Docker because holdout artifacts are excluded.
-
-## LLM providers and spend
-
-`LLM_PROVIDER=groq` keeps the existing OpenAI-compatible configuration. For Anthropic, set `LLM_PROVIDER=anthropic` and enter `ANTHROPIC_API_KEY` in `.env`; Groq credentials are not needed for that path. `ANTHROPIC_MODEL` defaults to `claude-haiku-5-5`. Newer Anthropic models reject a temperature setting, so it is omitted; Groq keeps temperature zero. Anthropic uses native tools with thinking disabled, a 1,024-token output limit and at most three HTTP attempts. Rate-limit/overload retries respect `retry-after` up to `LLM_MAX_RETRY_WAIT_SECONDS` (default 60).
-
-Prices are in `src/llm/cost.ts`, in integer micro-USD. `llm_calls` is the billing ledger. Both providers insert one row immediately after each response, including output that later fails validation. Prices use the requested model; a different returned model name is logged once without response text. Agent-run totals remain available for the UI. `LLM_DAILY_BUDGET_CENTS` defaults to 50; calls stop once ledger spend for the Lagos day reaches the limit. An in-flight call can cross that limit, and concurrent calls already admitted can finish. Unknown paid models are refused until a price is added. Provider errors without usage cannot supply an exact charge, so these totals are estimates, not a replacement for the provider's billing limits.
-
-`eval:agent`, `eval:extract` and `eval:testset` accept `--provider groq|anthropic` and `--model <id>`. Saved results read token and cost totals from their own ledger call IDs and include provider, model, cost in micro-USD, and `temperatureSet` plus the temperature value (null for Anthropic). Overrides apply only to that invocation. No provider credentials are passed to the web container.
-
-Demo reseeding preserves the billing ledger and clears links to deleted agent runs. Test cleanup clears the isolated test ledger between tests.
-
-Before running an eval, run `pnpm llm:check`. It makes one structured extraction attempt on a fixed sample and one harmless tool-call attempt using the configured provider, with all provider/SDK retries disabled. It validates both responses in code, executes no agent tool, and prints only pass/fail diagnostics, HTTP status, token counts and cost. These calls use the normal billing ledger and daily budget. Fix any failure before starting an eval; the check is never run automatically by tests.
-
-Evaluations (`eval:agent`, `eval:extract`, `eval:testset`) and `llm:check` use `EVAL_DATABASE_URL` exclusively, run its migrations, and refuse the app database. It defaults to the same server and credentials as `DATABASE_URL`, with database `dispatch_eval`. The API and worker retain their app connection. The Postgres init script creates the eval database on a fresh volume; for an existing volume, create it once with `docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE dispatch_eval;"'`. Never reset the app volume to create an eval database.
-
-`demo:setup:prod` migrates and seeds the app database, then syncs Stripe test payments using compiled JavaScript. It is for the local development Compose environment; production seeding remains refused.
-
-## Reset the demo
-
-Set `ADMIN_DISPLAY_NAME="Noah L."` in `.env` (it defaults to `Admin`). With Compose and its worker running:
+You need Node.js 24, pnpm 11 and Docker with Compose. Replace `<repository-url>`
+with this repository's clone URL when it is published.
 
 ```sh
-docker compose run --rm api pnpm demo:reset:prod
+git clone <repository-url> dispatch
+cd dispatch
+nvm install
+nvm use
+corepack enable
+corepack prepare pnpm@11.9.0 --activate
+pnpm install --frozen-lockfile
+cp .env.example .env
 ```
 
-This compiled-JavaScript command migrates, seeds the same complaint IDs over the last seven days, creates fresh Stripe test payments (so repeated resets can pay again), and runs the agent at a one-second pace for Anthropic or a 15-second pace for Groq. It makes real test-mode Stripe and configured LLM calls; email and Slack stay in their outboxes for the worker to deliver. The viewer login is `demo@dispatch.local` / `dispatch-demo` and cannot change refunds or settings. Only an admin's own account menu shows their full staff email address.
-
-Use this in the demo environment with `NODE_ENV=development`; seeding is still refused when `NODE_ENV=production`. Billing history survives resets. Demo resets restore `APPROVAL_THRESHOLD_CENTS` and record a settings change by "Demo reset". Regular seeding keeps the saved limit; `demo:prepare --skip-seed` also leaves it alone.
-
-## Use Dispatch from Claude or Cursor
-
-Build the local server and apply its migration first:
+Edit `.env` yourself. Use a Stripe **test** secret key, set an admin email and
+password, and configure either Groq or Anthropic before running the agent.
+Keep `NODE_ENV=development` and `MAIL_PROVIDER=smtp` locally. Set
+`EMAIL_DELIVERY=capture` to inspect emails without sending them. Never commit keys.
 
 ```sh
-pnpm db:migrate
+pnpm db:up
+pnpm db:reset
+pnpm api:dev
+```
+
+`db:reset` migrates and seeds the database, then creates real Stripe **test**
+payments. In a second terminal:
+
+```sh
+pnpm web:dev
+```
+
+Open http://localhost:3000. To fill the dashboard with decisions and replies:
+
+```sh
+pnpm demo:prepare --skip-seed
+```
+
+That command makes configured LLM calls and Stripe test refunds. To run the
+background worker in another terminal:
+
+```sh
 pnpm build:server
+pnpm worker:start
 ```
 
-Add this configuration to Claude Desktop's Developer settings (Edit Config), or
-Cursor's `.cursor/mcp.json`. Replace the absolute path with your checkout's path.
-No `env` entries are needed: the server finds the repository and loads its `.env`.
-
-```json
-{
-  "mcpServers": {
-    "refunds-agent": {
-      "command": "node",
-      "args": ["/absolute/path/to/Dispatch/dist/src/mcp/server.js"]
-    }
-  }
-}
-```
-
-Don't use a name containing 'dispatch'. Claude Desktop reserves it and won't load the server in Cowork or Code sessions.
-
-Restart the client after editing its configuration. Dispatch uses stdio locally;
-stdout carries only MCP messages and diagnostic logs go to stderr. It always uses
-`DATABASE_URL`, never the evaluation database. Keep this configuration local to a
-trusted client: it grants access to case messages and can run the agent.
-
-The four tools list cases, read a case, list waiting approvals, and run Dispatch's
-agent on a case that has never been handled. Customer messages are marked as
-untrusted data. Outputs omit email addresses. Running the agent uses the normal
-budget and guardrails and can reserve a refund; approval and payment tools are
-not exposed. A person approves waiting refunds in Dispatch.
-
-To inspect the protocol from the repository directory:
+Automated tests use the separate test database and fake model/payment providers:
 
 ```sh
-pnpm dlx @modelcontextprotocol/inspector@2.13.0 node "/absolute/path/to/Dispatch/dist/src/mcp/server.js"
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm --filter @dispatch/web typecheck
+pnpm --filter @dispatch/web lint
+pnpm --filter @dispatch/web test
 ```
 
-Connect in the Inspector and list the tools, then try `list_cases` or `get_case`.
-Only use `run_agent` when you intend to process a fresh case with your configured
-LLM. `pnpm mcp` also starts the built stdio server directly.
+For the isolated eval database, MCP setup and provider details, see
+[development and integrations](docs/development.md). For the VPS, backups and
+production demo preparation, use [the deployment guide](docs/deploy.md).
+
+## Project structure
+
+- `src/agent/` — extraction, tools, guardrails and the agent loop.
+- `src/refunds/` — safe refund requests, decisions, payment and reconciliation.
+- `src/llm/` — model providers, the call ledger and daily budget.
+- `src/api/` — login, roles and dashboard endpoints.
+- `src/worker/` — background job ticks and shutdown.
+- `src/email/` and `src/slack/` — transactional outboxes and delivery.
+- `src/release/` — committed-summary checks and release archives.
+- `src/evals/` — evaluation runners and scoring.
+- `src/mcp/` — local tools for Claude Desktop or Cursor.
+- `web/` — landing page and dashboard.
+- `shared/` — shared contracts, status labels and formatting rules.
+- `drizzle/` — database migrations.
+- `data/public-evaluations/` — publishable scores and aggregate summaries.
+- `tests/` — automated safety, API, provider and page tests.
+- `scripts/` and `deploy/` — deploy, backup and shared Caddy setup.
+- `docs/` — policy and operating guides.
+
+## What's next
+
+Support multiple companies, add shadow mode before enabling payouts, and build
+Shopify and Paystack connectors. These are planned, not implemented.
+
+## Author
+
+Built by **Noah Lucky**.
+
+[noahlucky.com](https://noahlucky.com) ·
+[LinkedIn](https://www.linkedin.com/in/noahlucky)

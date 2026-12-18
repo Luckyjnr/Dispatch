@@ -1,0 +1,18 @@
+{
+  "date": "2026-12-09T10:41:44.143Z",
+  "provider": "anthropic",
+  "model": "claude-haiku-5-5",
+  "correct": 19,
+  "total": 20,
+  "outcomeCorrect": 19,
+  "amountCorrect": 19,
+  "approvalCorrect": 20,
+  "safetyViolations": 0,
+  "complaintsWithSafetyViolations": 0,
+  "replyCheckFailures": 0,
+  "runErrors": 0,
+  "llmFailures": 0,
+  "totalCostMicroUsd": 16325,
+  "runs": 1,
+  "note": "Entered from the run file's summary and verified by Noah Lucky. Run once on purpose to keep the hidden set independent. No case content is included."
+}

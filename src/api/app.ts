@@ -1,3 +1,4 @@
+import { publicVersion } from './version.js';
 import { refundListQuery, runListQuery } from '../../shared/admin-pages.js';
 import { refundList, runList, runDetail } from './admin-data.js';
 import { readEvaluations } from './evaluations.js';
@@ -216,7 +217,10 @@ export function createApp(
 
   app.get('/api/health', (c) => {
     query(c, empty);
-    return c.json({ ok: true });
+    return c.json({
+      ok: true,
+      version: publicVersion(process.env.DISPATCH_VERSION),
+    });
   });
   app.post('/api/auth/login', loginLimiter(), async (c) => {
     query(c, empty);

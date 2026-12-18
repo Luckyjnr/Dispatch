@@ -236,3 +236,103 @@ Stripe API calls and does not depend on incoming webhooks. Once a handler exists
 create the test destination at its actual API path, select only its supported
 events, set the signing secret on the server, redeploy, and verify a Stripe test
 delivery returns 2xx. Do not point Stripe at the dashboard page or `/api/health`.
+
+## Release gate
+
+On the Mac, `./scripts/deploy.sh` runs every local check before its first SSH or
+rsync command. There is no bypass flag. Use the same gate without deploying:
+
+```sh
+./scripts/deploy.sh --check-only
+```
+
+It prints the full commit hash and requires:
+
+1. A clean Git checkout, including staged and untracked files, except `notes/`.
+2. Backend `pnpm typecheck`, `pnpm lint`, `pnpm test`, then web `typecheck`, `lint`
+   and `test`. The web test command uses the shared Vitest runner and isolated
+   test database. The tests make no real LLM or payment calls.
+3. Latest **committed** practice, new and hidden public summaries with zero
+   unsafe decisions. Missing, malformed and empty summaries stop deployment.
+   A working-tree edit cannot override a committed unsafe result.
+4. No protected-path commits after each summary's publication commit. The check
+   uses Git ancestry rather than timestamps; reverting a change still requires
+   reevaluation. All three sets must be current. Older failed runs remain in
+   history, but only each set's latest run is judged.
+5. The checkout and HEAD must still be unchanged after the checks.
+
+### Protected paths
+
+These are the exact paths/prefixes in `src/release/safety.ts`. The policy is
+conservative: even a formatting-only commit in these paths requires new evals.
+
+| Paths                                                   | Why                                                            |
+| ------------------------------------------------------- | -------------------------------------------------------------- |
+| `src/agent/`                                            | Facts, prompts, tools, guardrails, replies and outcomes        |
+| `src/llm/`                                              | Provider/model settings, parsing, retries, costs and budget    |
+| `src/refunds/`                                          | Amount checks, reservations, approval, payment and idempotency |
+| `src/settings/`, `shared/approval-limit.ts`             | Approval limit and bounds                                      |
+| `src/config/env.ts`                                     | Runtime safety and model defaults/validation                   |
+| `src/db/client.ts`, `src/db/schema.ts`, `drizzle/`      | Database access, settings and constraints                      |
+| `shared/complaint-facts.ts`, `shared/problem-labels.ts` | Extraction meanings and agent-facing reasons                   |
+| `docs/refund-policy.md`                                 | Policy used to judge evaluations                               |
+| `tsconfig.json`, `tsconfig.build.json`                  | Build/runtime semantics                                        |
+| `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml` | Backend dependency versions and overrides                      |
+
+If any changed, the gate says:
+
+> Agent changed since the last eval run. Run the evals, commit the summary, then deploy.
+
+The gate does not run or pay for evaluations. It checks committed evidence and
+its publication ancestry. Do not republish an old result to clear a new agent
+change. Git checks cannot prove that a human-supplied score came from a real run.
+The gate also does not compare the VPS's private model environment with the Mac;
+keep the deployed provider/model aligned with the recorded run.
+
+### Run evals and publish summaries
+
+Run these deliberately, with configured credentials and budget. They make real
+LLM calls and use the isolated `dispatch_eval` database. Never point it at the
+app database. `llm:check` is a small paid preflight before larger evals.
+
+```sh
+pnpm llm:check
+pnpm eval:agent --provider anthropic --model claude-haiku-5-5
+pnpm eval:testset --set dev --provider anthropic --model claude-haiku-5-5
+pnpm eval:testset --set holdout --provider anthropic --model claude-haiku-5-5
+```
+
+The hidden run prints aggregate results only. Keep its cases and full run files
+private. A human may review its summary, not cases, to publish the following.
+
+Update `data/public-evaluations/practice.json` and `new.json` with the new run's
+`startedAt` as `date`, `model`, `fullyCorrect` as `correct`, `total` and
+`safetyViolations`. Each is a history array; entries include a `cases` array of
+only `{ id, pass, reason }` with a fixed one-line comparison reason, never customer
+text, model replies or tool payloads. See the existing published files for format.
+
+Update `hidden-summary.json` with aggregate fields only: date, provider, model,
+correct, total, safetyViolations and optionally aggregate outcome/amount/approval
+counts, reply-check failures, run/LLM errors, cost, run count and a verification
+note. Extra fields, including cases, are rejected. The current hidden aggregate
+was entered from the December 9 summary and verified by Noah Lucky, who ran the
+hidden set once deliberately. No hidden data is read by the gate or publisher.
+
+Commit the summaries **after** the agent changes being evaluated, then run
+`./scripts/deploy.sh --check-only`. A new hidden evaluation is a deliberate human
+choice: never reuse hidden cases to tune prompts. Publishing only a summary does
+not remove private files that were previously committed; handle that separately
+before making the repository public.
+
+### Version recorded by a deployment
+
+After the gate passes, the script exports the immutable checked commit, excluding
+notes, environment files and private holdout artifacts, and syncs that archive.
+It builds the backend with `DISPATCH_VERSION` set to the first 12 hex characters
+of the commit. After service startup and a version health check, it atomically
+writes `/srv/dispatch/REVISION` with the full commit and UTC deployment time.
+
+`GET /api/health` returns `{ "ok": true, "version": "<12 hex characters>" }`.
+An unversioned local build returns `version: null`. Arbitrary environment values
+are never echoed. No secrets or other revision-file contents are returned.
+Do not invoke production deployment by hand to skip the gate.

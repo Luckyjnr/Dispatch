@@ -15,8 +15,8 @@ export default async function TestsPage() {
       subtitle="Measured decisions, visible results"
     >
       <p className="admin-test-note">
-        Recorded evaluations check decisions, replies and safety rules.
-        Automatic release blocking is not configured.
+        The deploy script requires passing tests, zero unsafe decisions in the
+        latest practice, new and hidden evals, and no later agent changes.
       </p>
       <div className="admin-metrics">
         {data.sets.map((set) => {

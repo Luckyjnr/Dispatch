@@ -130,6 +130,17 @@ const evaluationSummary = {
   correct: integer,
   total: integer,
   safetyViolations: integer,
+  provider: z.enum(['groq', 'anthropic']).optional(),
+  outcomeCorrect: integer.optional(),
+  amountCorrect: integer.optional(),
+  approvalCorrect: integer.optional(),
+  complaintsWithSafetyViolations: integer.optional(),
+  replyCheckFailures: integer.optional(),
+  runErrors: integer.optional(),
+  llmFailures: integer.optional(),
+  totalCostMicroUsd: integer.optional(),
+  runs: integer.optional(),
+  note: z.string().max(500).optional(),
 };
 export const evaluationSummarySchema = z
   .strictObject(evaluationSummary)
@@ -150,7 +161,7 @@ export const publicEvaluationHistorySchema = z
   .array(publicEvaluationRunSchema)
   .max(50);
 export const evaluationResultsSchema = z.object({
-  releaseGateEnforced: z.literal(false),
+  releaseGateEnforced: z.literal(true),
   sets: z.array(
     z.object({
       key: z.enum(['practice', 'new', 'hidden']),

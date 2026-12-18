@@ -26,5 +26,6 @@ Docker copies only these public evaluation snapshots, while the existing private
 evaluation exclusions stay in place. A human can publish a reviewed aggregate
 file using the schema documented in data/public-evaluations/README.md.
 
-There is no automated release gate in this repository. The page says so rather
-than claiming that every release is automatically blocked by these evaluations.
+The deploy script gates releases on clean source, passing tests for both packages,
+zero unsafe decisions in all three latest committed summaries, and no later agent
+changes. It makes no model calls and can stop before sync with --check-only.

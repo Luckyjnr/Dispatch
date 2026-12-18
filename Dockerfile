@@ -19,6 +19,8 @@ COPY --from=build /app/web/package.json ./web/package.json
 RUN pnpm --filter dispatch --fail-if-no-match install --prod --frozen-lockfile --ignore-scripts
 
 FROM base AS runtime
+ARG DISPATCH_VERSION=
+ENV DISPATCH_VERSION=$DISPATCH_VERSION
 ENV NODE_ENV=production
 ENV COREPACK_HOME=/opt/corepack
 COPY --from=base --chown=node:node /root/.cache/node/corepack /opt/corepack

@@ -267,7 +267,7 @@ test('all new viewer data is address-free, even with addresses in stored names, 
 test('tests data loads published practice/new cases; hidden set is aggregate-only or unavailable', async () => {
   const response = await get('/api/tests');
   const data = evaluationResultsSchema.parse(await response.json());
-  expect(data.releaseGateEnforced).toBe(false);
+  expect(data.releaseGateEnforced).toBe(true);
   expect(data.sets.map((s) => s.key)).toEqual(['practice', 'new', 'hidden']);
   expect(data.sets[0]?.cases.length).toBeGreaterThan(0);
   expect(data.sets[1]?.cases.length).toBeGreaterThan(0);

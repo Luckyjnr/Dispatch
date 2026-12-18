@@ -9,7 +9,8 @@
     "start": "next start --port 3000",
     "typecheck": "next typegen && tsc --noEmit",
     "lint": "pnpm check:imports && eslint .",
-    "check:imports": "node scripts/check-imports.ts"
+    "check:imports": "node scripts/check-imports.ts",
+    "test": "pnpm --dir .. exec vitest run tests/admin-page-loading.test.ts tests/web-boundaries.test.ts tests/web-format.test.ts tests/sign-in-return.test.ts"
   },
   "dependencies": {
     "next": "16.4.5",

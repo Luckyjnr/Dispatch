@@ -11,6 +11,7 @@ x-backend: &backend
     NODE_ENV: production
     POSTGRES_HOST: postgres
     API_PORT: 4000
+    DISPATCH_VERSION: ${DISPATCH_VERSION:-}
   networks: [private, egress]
   logging: *logging
 services:
@@ -26,14 +27,18 @@ services:
     networks: [private]
     logging: *logging
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      test:
+        ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
       interval: 5s
       timeout: 5s
       retries: 10
       start_period: 10s
   migrate:
     <<: *backend
-    build: .
+    build:
+      context: .
+      args:
+        DISPATCH_VERSION: ${DISPATCH_VERSION:-}
     networks: [private]
     command: ['node', 'dist/src/db/migrate.js']
     depends_on:

@@ -76,5 +76,5 @@ export async function readEvaluations(
       ? null
       : 'Hidden set results are not published in this deployment',
   });
-  return { releaseGateEnforced: false, sets };
+  return { releaseGateEnforced: true, sets };
 }

@@ -4,7 +4,7 @@ import type { EvaluationResults } from '../shared/admin-pages.js';
 const state = vi.hoisted(() => ({ sets: [] as EvaluationResults['sets'] }));
 vi.mock('../src/api/evaluations.js', () => ({
   readEvaluations: () =>
-    Promise.resolve({ releaseGateEnforced: false, sets: state.sets }),
+    Promise.resolve({ releaseGateEnforced: true, sets: state.sets }),
 }));
 beforeEach(() => {
   state.sets = [];

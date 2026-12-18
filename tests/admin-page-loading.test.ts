@@ -71,7 +71,7 @@ const runsData = {
   budget: { spentMicroUsd: 0, limitCents: 50, timezone: 'Africa/Lagos' },
 };
 const testsData = {
-  releaseGateEnforced: false,
+  releaseGateEnforced: true,
   sets: [
     {
       key: 'practice',
