@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { formatTime } from '../web/lib/time.js';
-import { statusInfo } from '../web/lib/status.js';
+import { statusInfo } from '../shared/status.js';
 test('local times use today, yesterday and a short date', () => {
   const now = new Date(2026, 10, 9, 12, 0);
   expect(formatTime(new Date(2026, 10, 9, 8, 2).toISOString(), now)).toBe(

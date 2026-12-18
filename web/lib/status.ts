@@ -1,1 +1,1 @@
-export * from '../../shared/status.js';
+export * from '../../shared/status';
