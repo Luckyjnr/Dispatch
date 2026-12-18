@@ -1,3 +1,4 @@
+import { renderEmail } from '../email/templates.js';
 import { demoCreatedAt } from '../db/demo-dates.js';
 import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
@@ -589,8 +590,10 @@ export async function runAgent(
       complaintId: complaint.id,
       refundId: refundId ?? null,
       toEmail: customer.email,
-      subject: 'Your message to Dispatch',
-      body: reply,
+      ...renderEmail(
+        { subject: 'Your message to Dispatch', body: reply },
+        config.WEB_ORIGIN,
+      ),
     });
     return saved;
   });

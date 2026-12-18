@@ -50,3 +50,19 @@ produce an idempotency conflict; keep them stable while retrying the queue.
 
 References: [SDK fields and errors](https://docs.sendbyte.africa/sdks/node),
 [idempotency contract](https://docs.sendbyte.africa/guides/idempotency).
+
+## Templates and local previews
+
+Run `pnpm email:preview` to write HTML and plain-text examples to
+`email-previews/`. Open the HTML files in a browser; `-demo.html` examples show
+the redirect banner. This command loads no credentials, reads no database, and
+sends no email. The output folder is ignored by Git.
+
+All new notifications share the table-based, inline-styled layout in
+`templates.ts`. Customer replies retain their original text. Approval messages
+include a queue-time summary and a case link; opening it never approves anything.
+HTML escapes customer and model text. There are no external images or trackers.
+Existing queued messages remain unchanged; template changes apply to new emails.
+Outbox dedupe keys, stable Message-ID, transport retries and SendByte idempotency
+remain unchanged. Previews help inspect the layout; actual rendering can vary
+between Gmail, Outlook and Apple Mail, especially their dark-mode settings.

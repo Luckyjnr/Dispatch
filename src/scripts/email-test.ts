@@ -1,3 +1,4 @@
+import { renderEmail } from '../email/templates.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { redirectEmail } from '../email/delivery.js';
@@ -20,6 +21,13 @@ if (!address.success) {
           to: address.data,
           subject: 'Dispatch test email',
           text: 'Dispatch email delivery test.',
+          html: renderEmail(
+            {
+              subject: 'Dispatch test email',
+              body: 'Dispatch email delivery test.',
+            },
+            config.WEB_ORIGIN,
+          ).html,
           messageId: `<${randomUUID()}@dispatch.local>`,
         },
         config.MAIL_REDIRECT_TO,

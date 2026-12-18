@@ -12,63 +12,12 @@ import {
   complaintFactsSchema,
   type ComplaintFacts,
 } from '../agent/complaint-facts.js';
-import { problemLabel } from '../../shared/problem-labels.js';
-import { money } from '../api/money.js';
 import { enqueueEmail } from './outbox.js';
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Facts = Pick<ComplaintFacts, 'issue' | 'summary'>;
-function escapeHtml(value: string): string {
-  return value.replace(
-    /[&<>"']/g,
-    (character) =>
-      ({
-        '&': '&amp;',
-        '<': '&lt;',
-        '>': '&gt;',
-        '"': '&quot;',
-        "'": '&#39;',
-      })[character] ?? character,
-  );
-}
-function plain(value: string): string {
-  return value
-    .replace(/\S+@\S+\.\S+/g, '[email omitted]')
-    .replace(/[\r\n\t]+/g, ' ')
-    .trim();
-}
-export function approvalEmail(
-  input: {
-    firstName: string;
-    reviewerName?: string;
-    orderNumber: string;
-    amount: number;
-    problem: string;
-    summary: string;
-    complaintId: string;
-  },
-  origin: string,
-) {
-  const amount = money(input.amount);
-  const order = plain(input.orderNumber);
-  const lines = [
-    `Reviewer: ${plain(input.reviewerName ?? 'Admin')}`,
-    `Customer: ${plain(input.firstName)}`,
-    `Order: ${order}`,
-    `Amount: ${amount}`,
-    `Problem: ${problemLabel(input.problem)}`,
-    `Summary: ${plain(input.summary)}`,
-  ];
-  const link = new URL(
-    `/inbox/${encodeURIComponent(input.complaintId)}`,
-    origin,
-  ).href;
-  return {
-    subject: `${amount} refund needs your approval (${order})`,
-    body: `${lines.join('\n')}\n\nReview and approve: ${link}\n\nSign in and review the case before approving or rejecting. Opening this link does not approve a refund.`,
-    html: `<div>${lines.map((line) => `<p>${escapeHtml(line)}</p>`).join('')}<p><a href="${escapeHtml(link)}" style="display:inline-block;padding:12px 18px;background:#111111;color:#ffffff;text-decoration:none;border-radius:8px">Review and approve</a></p><p>Sign in and review the case before approving or rejecting. Opening this link does not approve a refund.</p></div>`,
-  };
-}
+export { approvalEmail } from './templates.js';
+import { approvalEmail } from './templates.js';
 export async function enqueueApprovalEmails(
   tx: Transaction,
   refund: typeof refunds.$inferSelect,
@@ -76,7 +25,11 @@ export async function enqueueApprovalEmails(
 ): Promise<void> {
   if (refund.status !== 'pending_approval' || !refund.complaintId) return;
   const [row] = await tx
-    .select({ name: customers.name, orderNumber: orders.orderNumber })
+    .select({
+      name: customers.name,
+      orderNumber: orders.orderNumber,
+      currency: orders.currency,
+    })
     .from(orders)
     .innerJoin(customers, eq(customers.id, orders.customerId))
     .where(eq(orders.id, refund.orderId));
@@ -108,6 +61,8 @@ export async function enqueueApprovalEmails(
         firstName: row.name?.trim().split(/\s+/)[0] ?? 'Customer',
         orderNumber: row.orderNumber,
         amount: refund.amount,
+        currency: row.currency,
+        createdAt: refund.createdAt,
         problem: facts?.issue ?? 'other',
         summary: facts?.summary ?? 'No agent summary is available.',
         complaintId: refund.complaintId,

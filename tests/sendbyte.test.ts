@@ -1,3 +1,4 @@
+import { demoBanner } from '../src/email/html.js';
 import { randomUUID } from 'node:crypto';
 import { config } from '../src/config/env.js';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -149,7 +150,7 @@ test('redirect is shared by both transports and escapes the original recipient i
     `Demo: originally for Ada <ada@example.test>\n\n${message.text}`,
   );
   expect(redirected.html).toBe(
-    '<p>Demo: originally for Ada &lt;ada@example.test&gt;</p>\n<p>Original body</p>',
+    `${demoBanner('Demo: originally for Ada <ada@example.test>')}\n<p>Original body</p>`,
   );
   expect(redirected.messageId).toBe(original.messageId);
   expect(original.to).toBe('Ada <ada@example.test>');
@@ -231,7 +232,7 @@ test('SMTP still sends once with its stable Message-ID and the shared redirect',
       from: config.MAIL_FROM,
       to: 'demo@example.test',
       text: `Demo: originally for ${message.to}\n\n${message.text}`,
-      html: `<p>Demo: originally for ${message.to}</p>\n<p>Original body</p>`,
+      html: `${demoBanner(`Demo: originally for ${message.to}`)}\n<p>Original body</p>`,
       messageId: `<${id}@dispatch.local>`,
     },
   ]);
@@ -248,15 +249,13 @@ test.each([
 ] as const)(
   'permanent SendByte error %s fails immediately and is never retried',
   async (status, providerCode, code) => {
-    await testDb
-      .insert(emails)
-      .values({
-        dedupeKey: 'permanent',
-        kind: 'agent_reply',
-        toEmail: message.to,
-        subject: message.subject,
-        body: message.text,
-      });
+    await testDb.insert(emails).values({
+      dedupeKey: 'permanent',
+      kind: 'agent_reply',
+      toEmail: message.to,
+      subject: message.subject,
+      body: message.text,
+    });
     const http = vi
       .fn<typeof fetch>()
       .mockImplementation(() =>
@@ -287,15 +286,13 @@ test.each([
 ] as const)(
   'transient error %s keeps the normal five-attempt retry limit',
   async (code) => {
-    await testDb
-      .insert(emails)
-      .values({
-        dedupeKey: 'transient',
-        kind: 'agent_reply',
-        toEmail: message.to,
-        subject: message.subject,
-        body: message.text,
-      });
+    await testDb.insert(emails).values({
+      dedupeKey: 'transient',
+      kind: 'agent_reply',
+      toEmail: message.to,
+      subject: message.subject,
+      body: message.text,
+    });
     const sendMail = vi
       .fn()
       .mockRejectedValue(new SendByteTransportError(code));

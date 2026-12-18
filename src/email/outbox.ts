@@ -1,8 +1,9 @@
+import { config } from '../config/env.js';
+import { refundEmail } from './templates.js';
 import { demoCreatedAt } from '../db/demo-dates.js';
 import type { db } from '../db/client.js';
 import { emails, customers, orders } from '../db/schema.js';
 import { eq } from 'drizzle-orm';
-import { money } from '../api/money.js';
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type EmailInput = Pick<
   typeof emails.$inferInsert,
@@ -47,19 +48,19 @@ export async function enqueueRefundEmail(
       : refund.status === 'rejected'
         ? 'refund_rejected'
         : 'refund_failed';
-  const body =
-    refund.status === 'succeeded'
-      ? `Your refund of ${money(refund.amount)} for order ${row.orderNumber} has been paid. It can take 5 to 10 working days to show on your statement.`
-      : refund.status === 'rejected'
-        ? `We looked at your request for order ${row.orderNumber} and couldn't approve the refund. A member of our team will contact you.`
-        : `We're sorry, but the refund of ${money(refund.amount)} for order ${row.orderNumber} could not be paid. Our team will be in touch.`;
   await enqueueEmail(tx, {
     kind,
     dedupeKey: `${kind.replaceAll('_', '-')}:${refund.id}`,
     complaintId: refund.complaintId,
     refundId: refund.id,
     toEmail: row.toEmail,
-    subject: `Your refund for order ${row.orderNumber}`,
-    body,
+    ...refundEmail(
+      {
+        status: refund.status,
+        amount: refund.amount,
+        orderNumber: row.orderNumber,
+      },
+      config.WEB_ORIGIN,
+    ),
   });
 }

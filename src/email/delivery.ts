@@ -1,13 +1,7 @@
 import type { EmailMessage } from './sender.js';
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
+import { demoBanner, demoNoticeSlot } from './html.js';
+export { escapeHtml } from './html.js';
 export function redirectEmail(
   message: EmailMessage,
   redirectTo?: string,
@@ -19,7 +13,11 @@ export function redirectEmail(
     to: redirectTo,
     text: `${notice}\n\n${message.text}`,
     ...(message.html
-      ? { html: `<p>${escapeHtml(notice)}</p>\n${message.html}` }
+      ? {
+          html: message.html.includes(demoNoticeSlot)
+            ? message.html.replace(demoNoticeSlot, () => demoBanner(notice))
+            : `${demoBanner(notice)}\n${message.html}`,
+        }
       : {}),
   };
 }

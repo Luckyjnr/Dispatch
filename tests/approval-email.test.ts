@@ -97,20 +97,20 @@ test('pending approval queues one deduplicated text and HTML email per admin, ne
     expect(email).toMatchObject({
       kind: 'approval_needed',
       dedupeKey: `approval-email:${refund.id}:${admin.id}`,
-      subject: '$750.00 refund needs your approval (DSP-0007)',
+      subject: 'Approval needed: $750.00 refund for order DSP-0007',
     });
     expect(email?.body).toContain('Customer: Ada\n');
     expect(email?.body).toContain(facts.summary);
     expect(email?.body).toContain('Problem: Damaged');
     expect(email?.body).not.toContain('ada@customer.test');
     expect(email?.body).not.toContain('PRIVATE COMPLAINT');
-    expect(email?.html).toContain('Review and approve</a>');
+    expect(email?.html).toContain('Open in Dispatch</a>');
   }
   const transport = new FakeMailTransport();
   await sendPendingEmails({ transport });
   await sendPendingEmails({ transport });
   expect(transport.messages).toHaveLength(2);
-  expect(transport.messages[0]?.html).toContain('Review and approve');
+  expect(transport.messages[0]?.html).toContain('Open in Dispatch');
 });
 
 test('approval HTML escapes every supplied value and omits email addresses', () => {

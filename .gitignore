@@ -18,3 +18,5 @@ evals/.testset-progress.json.tmp
 evals/.testset-writer.json
 evals/dev/runs/
 evals/holdout/runs/
+
+/email-previews/
