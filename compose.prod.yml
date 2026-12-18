@@ -1,0 +1,101 @@
+name: dispatch
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+x-backend: &backend
+  image: dispatch-backend:production
+  env_file: .env
+  environment:
+    NODE_ENV: production
+    POSTGRES_HOST: postgres
+    API_PORT: 4000
+  networks: [private, egress]
+  logging: *logging
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [private]
+    logging: *logging
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+  migrate:
+    <<: *backend
+    build: .
+    networks: [private]
+    command: ['pnpm', 'db:migrate:prod']
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *backend
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+  worker:
+    <<: *backend
+    pull_policy: never
+    restart: unless-stopped
+    init: true
+    command: ['pnpm', 'worker:start']
+    stop_grace_period: 5m
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+  web:
+    container_name: dispatch-web
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+      args:
+        API_URL: http://api:4000
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      API_URL: http://api:4000
+    networks: [private, proxy]
+    logging: *logging
+    depends_on:
+      api:
+        condition: service_healthy
+networks:
+  private:
+    internal: true
+  # Private project bridge for outbound provider requests; publishes no ports.
+  egress:
+    driver: bridge
+  proxy:
+    external: true
+    name: proxy
+volumes:
+  postgres_data:

@@ -1,0 +1,189 @@
+# Deploy Dispatch on a shared Ubuntu VPS
+
+Public site: https://dispatch.noahlucky.com. Run projects as `noah` under `/srv`.
+This guide does not change application behavior. Stripe remains in test mode.
+Run commands on the VPS unless a block is labelled Mac.
+
+## First-time setup
+
+1. Install Docker Engine, its Compose plugin, rsync, gzip and util-linux (`flock`)
+   using the [official Ubuntu instructions](https://docs.docker.com/engine/install/ubuntu/).
+   Give `noah` Docker access and log in again. Docker group membership is effectively
+   root access; use a trusted account and SSH keys. Ensure the Mac has rsync and SSH.
+2. Create directories owned by `noah`:
+
+   ```sh
+   sudo install -d -m 750 -o noah -g noah /srv/dispatch /srv/caddy /srv/backups/dispatch
+   ```
+
+3. Point the DNS A record for `dispatch.noahlucky.com` at the VPS. Only publish
+   an AAAA record if IPv6 is configured. Allow SSH and Caddy's TCP 80/443 and UDP
+   443 in the VPS/provider firewalls. Do not install another listener on 80/443.
+4. On the Mac, from this repository, copy the shared proxy template and the
+   placeholder environment file (normal deploys intentionally exclude `.env*`):
+
+   ```sh
+   export DEPLOY_HOST=replace-with-your-server-hostname
+   rsync -az deploy/caddy/ "noah@${DEPLOY_HOST}:/srv/caddy/"
+   scp .env.production.example "noah@${DEPLOY_HOST}:/srv/dispatch/.env"
+   ```
+
+   On the VPS, immediately protect the file, then edit it **on the server**:
+
+   ```sh
+   chmod 600 /srv/dispatch/.env
+   nano /srv/dispatch/.env
+   ```
+
+   Replace every credential placeholder. Set the admin email, a unique password,
+   and the selected LLM provider's key. `TEST_DATABASE_URL` is required by current
+   config but unused here; test/eval databases are not initialized in production.
+   The entrypoint builds the application URL from `POSTGRES_*` without printing
+   credentials. Keep the example's URLs in sync, URL-encoding password characters.
+   Use Docker Compose env-file quoting for values containing `$` (single quotes
+   preserve literal values). Never paste a resolved Compose config into logs.
+
+   Keep `NODE_ENV=production`, `WEB_ORIGIN=https://dispatch.noahlucky.com`,
+   `MAIL_PROVIDER=sendbyte`, `DEMO_MODE=true`, and a valid `MAIL_REDIRECT_TO` you
+   control. SendByte needs a live `sk_live_` key with **send_only** scope and a
+   verified `mail.noahlucky.com` sending domain. `MAIL_FROM` must use that domain.
+   Stripe must have an `sk_test_` key even though the server runs in production.
+   Leave unused optional variables commented out. Do not give backend secrets to web.
+5. Create the proxy network once and start the shared proxy:
+
+   ```sh
+   docker network create proxy
+   cd /srv/caddy
+   docker compose -f compose.yml up -d
+   ```
+
+   See [the shared proxy guide](../deploy/caddy/README.md) before adding other
+   projects. Keep its certificate volumes. A 502 is expected until web is running.
+6. On the Mac, deploy:
+
+   ```sh
+   DEPLOY_HOST=replace-with-your-server-hostname ./scripts/deploy.sh
+   ```
+
+   The script refuses a missing/empty server `.env`, syncs source, builds both
+   images, recreates the one-shot migration, starts services, and shows status.
+   It never seeds automatically. PostgreSQL must be healthy before migration;
+   API/worker wait for successful migration; web waits for API health. Check
+   `curl --fail https://dispatch.noahlucky.com/api/health` after startup.
+
+## First demo data
+
+The existing `pnpm demo:setup:prod` command migrates, seeds and creates real Stripe
+**test** payments. Its seeder deliberately refuses `NODE_ENV=production`. Do not
+change the server `.env` or disable that guard globally. On a fresh demo deployment,
+stop the live application while preparing data, then use a temporary setup
+container in development mode, with SendByte disabled for that process:
+
+```sh
+cd /srv/dispatch
+docker compose -f compose.prod.yml stop web worker api
+docker compose -f compose.prod.yml run --rm --no-deps \
+  -e NODE_ENV=development -e MAIL_PROVIDER=smtp api \
+  sh -c 'unset SENDBYTE_API_KEY; exec pnpm demo:setup:prod'
+docker compose -f compose.prod.yml up -d
+```
+
+This is destructive demo seeding, not a routine deployment or a real customer
+migration. It does not send SMTP mail, so no Mailpit is needed. The temporary
+process unsets the live SendByte key to satisfy development key-mode validation.
+Normal services retain production mode and redirect every outgoing email. The
+command seeds orders/complaints and Stripe test payments; it does **not** run the
+agent over all complaints. Current `demo:prepare` is also production-guarded;
+do not assume the public demo has agent results until deliberately prepared.
+Never run a reset while visitors or the worker are changing the same database.
+
+## Routine deploys and logs
+
+Back up first, then run `DEPLOY_HOST=... ./scripts/deploy.sh` from the Mac.
+Rsync deletes obsolete source files while protecting excluded `.env*`, `.git`,
+`node_modules`, `web/.next`, `dist`, `evals/holdout` and `notes`. It does not touch
+Postgres volumes, `/srv/caddy` or `/srv/backups`. Do not put unrelated files under
+`/srv/dispatch`; a source sync can delete them. Deploys are not zero downtime.
+Migrations should remain compatible with the previous process during rollout;
+plan maintenance separately for breaking schema changes. A failed build or
+migration stops the script. Do not automatically roll a migrated database back.
+
+```sh
+cd /srv/dispatch
+docker compose -f compose.prod.yml ps --all
+docker compose -f compose.prod.yml logs --tail=100 api worker migrate web
+docker compose -f compose.prod.yml logs -f --tail=100 worker
+```
+
+Every service rotates Docker JSON logs at 10 MB, keeping three files. Long-running
+services restart unless stopped. Worker shutdown may take up to five minutes to
+finish its tick. PostgreSQL uses the project-scoped `dispatch_postgres_data`
+volume; never use `docker compose down -v` on this deployment.
+
+The database network is `internal: true`. API and worker also have a project-private
+bridge for outbound Stripe/LLM/SendByte/Slack requests; an internal-only network
+would block these calls. Web alone joins the external `proxy` network, and it
+forwards `/api` to `http://api:4000`. It receives only `API_URL` and `NODE_ENV`.
+There are no published ports in Dispatch's Compose file.
+
+Only Caddy may publish application ports on this shared VPS. Docker-published
+ports can bypass ufw, so firewall rules do not make a published database/API
+private. Keep other projects' databases and APIs unpublished too. See
+[Docker and ufw](https://docs.docker.com/engine/network/packet-filtering-firewalls/).
+
+## Daily backups
+
+The server script uses `pg_dump` from the matching Postgres container, gzip,
+`pipefail`, an exclusive lock and an atomic rename. It retains the latest seven
+successful date-named dumps in `/srv/backups/dispatch`; a failed dump does not
+replace a previous successful dump or prune backups. Files are private to `noah`.
+
+Run once manually, then add this line using `crontab -e` **as noah**:
+
+```cron
+30 2 * * * /srv/dispatch/scripts/backup.sh >> /srv/backups/dispatch/backup.log 2>&1
+```
+
+This is 02:30 in the **server's** configured time zone. For West Africa Time, set
+`sudo timedatectl set-timezone Africa/Lagos` first. Monitor the cron log and copy
+dumps off the VPS; local backups do not protect against losing the server.
+
+To restore a selected backup (destructive; stop writers and take a fresh backup
+first), replace the example date:
+
+```bash
+set -euo pipefail
+cd /srv/dispatch
+docker compose -f compose.prod.yml stop web worker api
+./scripts/backup.sh
+# Both recreation and import use the configured role/database, never literal credentials.
+docker compose -f compose.prod.yml exec -T postgres sh -eu -c \
+  'dropdb --force -U "$POSTGRES_USER" "$POSTGRES_DB"; createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" "$POSTGRES_DB"'
+# pipefail stops the restore if gzip or psql fails.
+gzip -dc /srv/backups/dispatch/dispatch-2026-12-17.sql.gz | docker compose -f compose.prod.yml exec -T postgres sh -eu -c 'exec psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+docker compose -f compose.prod.yml run --rm --no-deps migrate
+docker compose -f compose.prod.yml up -d
+```
+
+Do not restart writers if any restore/migration command fails. Dumps include
+customer text, addresses and credential hashes; protect copies and retention.
+Database restore does not undo Stripe payments/refunds. Reconcile external state
+before resuming a worker after a historical restore; Stripe idempotency depends
+on retaining the original refund IDs and keys.
+
+## Stripe test webhook
+
+Use Stripe's **test/sandbox** webhook settings, never live mode. The public base
+URL is `https://dispatch.noahlucky.com`; Caddy forwards API paths through web to
+API. A future handler could use a destination such as
+`https://dispatch.noahlucky.com/api/stripe/webhook`, with its test signing secret
+stored as `STRIPE_WEBHOOK_SECRET` in the server `.env`.
+
+**No Stripe webhook handler or signing-secret validation exists in the current
+application.** That example path returns 404 today; the variable is reserved and
+not consumed. Do not enable a Stripe destination until that separate application
+work is implemented and tested. Existing payout reconciliation uses the worker's
+Stripe API calls and does not depend on incoming webhooks. Once a handler exists,
+create the test destination at its actual API path, select only its supported
+events, set the signing secret on the server, redeploy, and verify a Stripe test
+delivery returns 2xx. Do not point Stripe at the dashboard page or `/api/health`.
