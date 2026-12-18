@@ -73,8 +73,8 @@ Run commands on the VPS unless a block is labelled Mac.
 
 ## First demo data
 
-The existing `pnpm demo:setup:prod` command migrates, seeds and creates real Stripe
-**test** payments. Its seeder deliberately refuses `NODE_ENV=production`. Do not
+The compiled Node commands below migrate, seed and create real Stripe
+**test** payments. The seeder deliberately refuses `NODE_ENV=production`. Do not
 change the server `.env` or disable that guard globally. On a fresh demo deployment,
 stop the live application while preparing data, then use a temporary setup
 container in development mode, with SendByte disabled for that process:
@@ -84,7 +84,7 @@ cd /srv/dispatch
 docker compose -f compose.prod.yml stop web worker api
 docker compose -f compose.prod.yml run --rm --no-deps \
   -e NODE_ENV=development -e MAIL_PROVIDER=smtp api \
-  sh -c 'unset SENDBYTE_API_KEY; exec pnpm demo:setup:prod'
+  sh -ec 'unset SENDBYTE_API_KEY; node dist/src/db/migrate.js && node dist/src/db/seed.js && node dist/src/scripts/stripe-sync.js'
 docker compose -f compose.prod.yml up -d
 ```
 
@@ -92,10 +92,16 @@ This is destructive demo seeding, not a routine deployment or a real customer
 migration. It does not send SMTP mail, so no Mailpit is needed. The temporary
 process unsets the live SendByte key to satisfy development key-mode validation.
 Normal services retain production mode and redirect every outgoing email. The
-command seeds orders/complaints and Stripe test payments; it does **not** run the
+commands seed orders/complaints and Stripe test payments; they do **not** run the
 agent over all complaints. Current `demo:prepare` is also production-guarded;
 do not assume the public demo has agent results until deliberately prepared.
 Never run a reset while visitors or the worker are changing the same database.
+
+Production containers execute compiled JavaScript with `node`, including one-off
+setup commands. Do not use pnpm inside runtime containers: its dependency checks
+can try to reinstall packages. `DISPATCH_ENV_FILE` optionally selects another
+backend env file for an isolated local dry run; it defaults to `.env` on the server.
+Also pass that file to Compose's `--env-file` option for PostgreSQL interpolation.
 
 ## Routine deploys and logs
 
