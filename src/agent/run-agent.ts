@@ -591,7 +591,27 @@ export async function runAgent(
       refundId: refundId ?? null,
       toEmail: customer.email,
       ...renderEmail(
-        { subject: 'Your message to Dispatch', body: reply },
+        {
+          subject: 'Your message to Dispatch',
+          body: reply,
+          heading: 'An update on your message',
+          status: refund?.status ?? outcome,
+          ...(orderNumber
+            ? {
+                fields: [
+                  ['Order', orderNumber],
+                  ...(refund
+                    ? [
+                        [
+                          'Amount',
+                          `${(refund.amount / 100).toFixed(2)} ${refund.currency.toUpperCase()}`,
+                        ] as const,
+                      ]
+                    : []),
+                ] as const,
+              }
+            : {}),
+        },
         config.WEB_ORIGIN,
       ),
     });

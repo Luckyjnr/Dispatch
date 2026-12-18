@@ -22,6 +22,8 @@ export function previewEmails() {
     'agent-reply-approved': renderEmail(
       {
         subject: 'Your message to Dispatch',
+        status: 'approved',
+        heading: 'An update on your message',
         body: "We've approved a refund of $45.00 for order DSP-0001. Thank you for letting us know.",
       },
       origin,
@@ -29,6 +31,8 @@ export function previewEmails() {
     'agent-reply-waiting': renderEmail(
       {
         subject: 'Your message to Dispatch',
+        status: 'pending_approval',
+        heading: 'An update on your message',
         body: "We've received your refund request for $750.00 on order DSP-0007. Our team is reviewing it and will be in touch.",
       },
       origin,
@@ -36,6 +40,8 @@ export function previewEmails() {
     'agent-reply-escalated': renderEmail(
       {
         subject: 'Your message to Dispatch',
+        status: 'escalated',
+        heading: 'An update on your message',
         body: 'Thanks for getting in touch. A member of our team will review your message and reply to you directly.',
       },
       origin,
@@ -43,6 +49,8 @@ export function previewEmails() {
     'agent-reply-already-refunded': renderEmail(
       {
         subject: 'Your message to Dispatch',
+        status: 'no_refund',
+        heading: 'An update on your message',
         body: 'Order DSP-0001 has already been refunded. If something else is wrong, please reply and our team will help.',
       },
       origin,

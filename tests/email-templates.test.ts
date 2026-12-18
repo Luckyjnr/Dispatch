@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { describe, expect, test } from 'vitest';
 import { previewEmails } from '../src/email/preview-samples.js';
 import {
@@ -16,8 +17,18 @@ describe.each(Object.entries(previewEmails()))('%s', (_name, email) => {
     expect(email.html).toContain('role="presentation"');
     expect(email.html).toContain('Dispatch · AI refunds with human approval');
     expect(email.html).toContain(origin);
-    expect(email.html).not.toMatch(/<img|<script|<link|<iframe|onerror=/i);
-    expect(email.html.match(/<a /g)).toHaveLength(2); // Primary action and footer.
+    expect(email.html).not.toMatch(/<script|<link|<iframe|onerror=/i);
+    expect(email.html.match(/<a /g)).toHaveLength(3); // Button, fallback and footer.
+    expect(email.html).toContain('data-preheader');
+    expect(email.html).toContain('display:none!important');
+    expect(email.html).toContain('data-fallback-link');
+    expect(email.html).toContain('<v:roundrect');
+    expect(email.html).toContain('Built by Noah Lucky');
+    expect(email.html).toContain('You received this email');
+    expect(email.html.match(/<img /g)).toHaveLength(1);
+    expect(email.html).toContain(
+      `src="${origin}/email/logo.png" width="120" height="32" alt="Dispatch"`,
+    );
   });
   test('redirect adds an escaped banner inside the document without changing delivery identity', () => {
     const message = {
@@ -68,7 +79,7 @@ test('all dynamic customer and model text is escaped, never an attribute or URL'
     ),
   ]) {
     expect(email.html).not.toContain('<script>');
-    expect(email.html).not.toContain('<img');
+    expect(email.html.match(/<img /g)).toHaveLength(1);
     expect(email.html).toContain('&lt;script&gt;');
     expect(email.html).toContain('&quot;&gt;&lt;img');
     for (const match of email.html.matchAll(/href="([^"]+)"/g)) {
@@ -112,4 +123,60 @@ test('customer text is retained exactly and links reject unsafe origins or schem
       origin,
     ),
   ).toThrow();
+});
+
+test('logo URL follows WEB_ORIGIN and is the only external image', () => {
+  const email = renderEmail(
+    { subject: 'Test', body: 'Hello' },
+    'https://preview.example.test',
+  );
+  expect(email.html).toContain(
+    'src="https://preview.example.test/email/logo.png"',
+  );
+  expect(email.html.match(/<img /g)).toHaveLength(1);
+  expect(email.html).not.toContain('dispatchrefunds.tech');
+});
+
+test.each([
+  ['pending_approval', 'Waiting for approval', '#285c20'],
+  ['approved', 'Approved', '#5a5a5a'],
+  ['succeeded', 'Paid', '#1f7a34'],
+  ['rejected', 'Rejected', '#5a5a5a'],
+  ['failed', 'Payment failed', '#a12424'],
+])('status %s uses the dashboard label and colour', (status, label, colour) => {
+  const email = renderEmail({ subject: 'Test', body: 'Hello', status }, origin);
+  expect(email.html).toContain(
+    `color:${colour};font-size:12px;line-height:18px;font-weight:600">${label}</span>`,
+  );
+});
+
+test('preheader is escaped and fallback link matches both Outlook and standard buttons', () => {
+  const email = renderEmail(
+    {
+      subject: 'Test',
+      body: 'Text',
+      preheader: '<script>alert(1)</script>',
+      action: { label: 'Open in Dispatch', url: '/inbox/123' },
+    },
+    origin,
+  );
+  expect(email.html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+  expect(email.html).not.toContain('<script>');
+  expect(
+    [...email.html.matchAll(/href="([^"]+)"/g)]
+      .map((match) => match[1])
+      .filter((href) => href === `${origin}/inbox/123`),
+  ).toHaveLength(3);
+});
+
+test('email logo is a transparent 2x PNG with fixed display dimensions', async () => {
+  const png = await readFile(
+    new URL('../web/public/email/logo.png', import.meta.url),
+  );
+  expect(png.subarray(0, 8)).toEqual(
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+  );
+  expect(png.readUInt32BE(16)).toBe(240);
+  expect(png.readUInt32BE(20)).toBe(64);
+  expect(png[25]).toBe(6); // RGBA, including the exported transparent background.
 });

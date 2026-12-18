@@ -54,15 +54,22 @@ References: [SDK fields and errors](https://docs.sendbyte.africa/sdks/node),
 ## Templates and local previews
 
 Run `pnpm email:preview` to write HTML and plain-text examples to
-`email-previews/`. Open the HTML files in a browser; `-demo.html` examples show
+`email-previews/`. Open `email-previews/index.html` in a browser; `-demo.html` examples show
 the redirect banner. This command loads no credentials, reads no database, and
 sends no email. The output folder is ignored by Git.
 
 All new notifications share the table-based, inline-styled layout in
 `templates.ts`. Customer replies retain their original text. Approval messages
 include a queue-time summary and a case link; opening it never approves anything.
-HTML escapes customer and model text. There are no external images or trackers.
+HTML escapes customer and model text. The only remote image is the 2x PNG logo at `WEB_ORIGIN/email/logo.png`; there are no tracking pixels or third-party images.
 Existing queued messages remain unchanged; template changes apply to new emails.
 Outbox dedupe keys, stable Message-ID, transport retries and SendByte idempotency
 remain unchanged. Previews help inspect the layout; actual rendering can vary
 between Gmail, Outlook and Apple Mail, especially their dark-mode settings.
+
+The header PNG exports the landing page's light-background `Brand` mark and
+Geist wordmark at 240 × 64, displayed at 120 × 32 with styled alt text. The
+layout reuses the landing page's ink, lime, mint, green, page and border colours,
+Geist-first font stack, pill buttons and 18px cards. Status text comes from
+`shared/status.ts`, using the dashboard's status colours. Each email includes
+a hidden inbox preheader, an Outlook VML button and a visible fallback link.
