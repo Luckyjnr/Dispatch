@@ -71,5 +71,18 @@ The header PNG exports the landing page's light-background `Brand` mark and
 Geist wordmark at 240 × 64, displayed at 120 × 32 with styled alt text. The
 layout reuses the landing page's ink, lime, mint, green, page and border colours,
 Geist-first font stack, pill buttons and 18px cards. Status text comes from
-`shared/status.ts`, using the dashboard's status colours. Each email includes
-a hidden inbox preheader, an Outlook VML button and a visible fallback link.
+`shared/status.ts`, using the dashboard's status colours. Each email includes a hidden inbox preheader. Staff approval emails include an Outlook VML button and a visible fallback link.
+
+## Captured public-demo emails
+
+Set `EMAIL_DELIVERY=capture` for the public demo (`DEMO_MODE=true` is required
+in production). The existing locked outbox claim records `captured` and
+`captured_at` without constructing a provider, incrementing delivery attempts,
+or redirecting. Subject, text, HTML and the stored recipient are retained.
+Captured emails are never labelled sent. Admins and demo viewers can inspect
+them on the case page in an iframe with an empty sandbox; viewer previews hide
+email addresses. `MAIL_REDIRECT_TO` still protects real sends in `send` mode.
+
+Set optional `MAIL_REPLY_TO` to a monitored address. SMTP uses `replyTo` and
+SendByte's installed SDK uses `reply_to`. Customer emails end with a reply
+invitation; only staff approval emails contain an action button and fallback.

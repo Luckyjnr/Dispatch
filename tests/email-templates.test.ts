@@ -9,7 +9,7 @@ import {
 import { redirectEmail } from '../src/email/delivery.js';
 
 const origin = 'https://dispatchrefunds.tech';
-describe.each(Object.entries(previewEmails()))('%s', (_name, email) => {
+describe.each(Object.entries(previewEmails()))('%s', (name, email) => {
   test('has a shared, self-contained table layout and nonempty text', () => {
     expect(email.body.trim().length).toBeGreaterThan(0);
     expect(email.html).toContain('<!doctype html>');
@@ -18,12 +18,30 @@ describe.each(Object.entries(previewEmails()))('%s', (_name, email) => {
     expect(email.html).toContain('Dispatch · AI refunds with human approval');
     expect(email.html).toContain(origin);
     expect(email.html).not.toMatch(/<script|<link|<iframe|onerror=/i);
-    expect(email.html.match(/<a /g)).toHaveLength(3); // Button, fallback and footer.
+    const staff = name === 'approval-needed';
+    expect(email.html.match(/<a /g)).toHaveLength(staff ? 3 : 1);
     expect(email.html).toContain('data-preheader');
     expect(email.html).toContain('display:none!important');
-    expect(email.html).toContain('data-fallback-link');
-    expect(email.html).toContain('<v:roundrect');
-    expect(email.html).toContain('Built by Noah Lucky');
+    expect(email.html).not.toContain('Built by');
+    expect(email.body).not.toContain('Built by');
+    if (staff) {
+      expect(email.html).toContain('data-fallback-link');
+      expect(email.html).toContain('<v:roundrect');
+      expect(email.html).toContain('Open in Dispatch');
+    } else {
+      expect(email.html).not.toContain('Button not showing?');
+      expect(email.html).not.toContain('data-fallback-link');
+      expect(email.html).not.toContain('<v:roundrect');
+      expect(email.html).toContain(
+        'If you have any questions, just reply to this email.',
+      );
+      expect(email.body).toBeTruthy();
+      expect(
+        email.body.endsWith(
+          'If you have any questions, just reply to this email.',
+        ),
+      ).toBe(true);
+    }
     expect(email.html).toContain('You received this email');
     expect(email.html.match(/<img /g)).toHaveLength(1);
     expect(email.html).toContain(
@@ -109,7 +127,7 @@ test('customer text is retained exactly and links reject unsafe origins or schem
   const body = 'Hello <customer>\n\nYour request is under review.';
   expect(
     renderEmail({ subject: 'Your message to Dispatch', body }, origin).body,
-  ).toBe(body);
+  ).toBe(`${body}\n\nIf you have any questions, just reply to this email.`);
   expect(() =>
     renderEmail({ subject: 'Test', body }, 'javascript:alert(1)'),
   ).toThrow();

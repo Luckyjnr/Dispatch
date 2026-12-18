@@ -19,9 +19,9 @@ export function renderEmail(content: EmailContent, origin: string) {
   const home = new URL(origin);
   if (!['https:', 'http:'].includes(home.protocol))
     throw new Error('Invalid email site URL.');
-  const action = content.action ?? { label: 'Visit Dispatch', url: home.href };
-  const target = new URL(action.url, home);
-  if (target.origin !== home.origin)
+  const action = content.action;
+  const target = action ? new URL(action.url, home) : null;
+  if (target && target.origin !== home.origin)
     throw new Error('Email links must stay on Dispatch.');
   const font =
     "Geist, -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif";
@@ -50,6 +50,8 @@ export function renderEmail(content: EmailContent, origin: string) {
         `<tr><td width="32%" style="padding:12px 16px;border-bottom:1px solid #ececec;font-size:13px;line-height:20px;color:#5a5a5a;vertical-align:top">${escapeHtml(label)}</td><td style="padding:12px 16px;border-bottom:1px solid #ececec;font-size:14px;line-height:20px;color:#111111;overflow-wrap:anywhere">${escapeHtml(value)}</td></tr>`,
     )
     .join('');
+  const replyLine = 'If you have any questions, just reply to this email.';
+  const body = action ? content.body : `${content.body}\n\n${replyLine}`;
   const paragraphs = content.body
     .split(/\n\n+/)
     .map(
@@ -63,7 +65,7 @@ export function renderEmail(content: EmailContent, origin: string) {
     'You received this email about a message or refund request handled by Dispatch.';
   return {
     subject: content.subject,
-    body: content.body,
+    body,
     html: `<!doctype html>
 <html lang="en" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:w="urn:schemas-microsoft-com:office:word">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeHtml(content.subject)}</title></head>
@@ -79,13 +81,17 @@ ${pill ? `<p style="margin:0 0 18px">${pill}</p>` : ''}
 <h1 style="margin:0 0 18px;font-family:${font};font-size:24px;font-weight:700;letter-spacing:-0.02em;line-height:1.3;color:#111111">${escapeHtml(heading)}</h1>
 ${paragraphs}
 ${fields ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="#f7f7f5" style="table-layout:fixed;border:1px solid #ececec;margin:6px 0 24px;background:#f7f7f5">${fields}</table>` : ''}
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#111111" style="background:#111111;border-radius:999px">
+${
+  action && target
+    ? `<table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" bgcolor="#111111" style="background:#111111;border-radius:999px">
 <!--[if mso]><v:roundrect href="${escapeHtml(target.href)}" style="height:44px;v-text-anchor:middle;width:240px" arcsize="50%" stroke="f" fillcolor="#111111"><w:anchorlock/><center style="color:#ffffff;font-family:Arial,sans-serif;font-size:14px;font-weight:600">${escapeHtml(action.label)}</center></v:roundrect><![endif]-->
 <!--[if !mso]><!--><a href="${escapeHtml(target.href)}" style="display:inline-block;padding:12px 20px;border:1px solid #111111;border-radius:999px;background:#111111;color:#ffffff;font-family:${font};font-size:14px;line-height:18px;font-weight:600;text-decoration:none;text-align:center">${escapeHtml(action.label)}</a><!--<![endif]-->
 </td></tr></table>
-<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:#5a5a5a">Button not showing? <a data-fallback-link href="${escapeHtml(target.href)}" style="color:#1f7a34;text-decoration:underline;overflow-wrap:anywhere;word-break:break-all">${escapeHtml(target.href)}</a></p>
+<p style="margin:16px 0 0;font-size:12px;line-height:1.7;color:#5a5a5a">Button not showing? <a data-fallback-link href="${escapeHtml(target.href)}" style="color:#1f7a34;text-decoration:underline;overflow-wrap:anywhere;word-break:break-all">${escapeHtml(target.href)}</a></p>`
+    : `<p style="margin:18px 0 0;font-size:14px;line-height:1.7;color:#111111">${escapeHtml(replyLine)}</p>`
+}
 </td></tr>
-<tr><td bgcolor="#ffffff" style="padding:24px;border-top:1px solid #ececec;background:#ffffff;border-radius:0 0 18px 18px;font-family:${font};font-size:12px;line-height:1.7;color:#5a5a5a">Dispatch · AI refunds with human approval<br>${escapeHtml(why)}<br><a href="${escapeHtml(home.href)}" style="color:#1f7a34;text-decoration:underline">${escapeHtml(home.hostname)}</a><br>Built by Noah Lucky</td></tr>
+<tr><td bgcolor="#ffffff" style="padding:24px;border-top:1px solid #ececec;background:#ffffff;border-radius:0 0 18px 18px;font-family:${font};font-size:12px;line-height:1.7;color:#5a5a5a">Dispatch · AI refunds with human approval<br>${escapeHtml(why)}<br><a href="${escapeHtml(home.href)}" style="color:#1f7a34;text-decoration:underline">${escapeHtml(home.hostname)}</a></td></tr>
 </table><!--[if mso]></td></tr></table><![endif]-->
 </td></tr></table></body></html>`,
   };

@@ -4,6 +4,7 @@ export function emailDeliveryState(email?: {
   lastErrorCode: string | null;
 }) {
   if (!email) return 'not_queued';
+  if (email.status === 'captured') return 'captured';
   if (email.status === 'sent' && email.sentAt) return 'sent';
   if (email.status === 'failed') return 'failed';
   if (email.status === 'pending' && email.lastErrorCode !== null)

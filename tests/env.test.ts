@@ -206,3 +206,33 @@ test.each([
     expect(config.DEMO_MODE).toBe(expected);
   },
 );
+
+test('production capture requires demo mode, while normal send is unchanged', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('MAIL_PROVIDER', 'smtp');
+  vi.stubEnv('SENDBYTE_API_KEY', undefined);
+  vi.stubEnv('EMAIL_DELIVERY', 'capture');
+  vi.stubEnv('DEMO_MODE', 'false');
+  await expect(import('../src/config/env.js')).rejects.toThrow(
+    'EMAIL_DELIVERY=capture requires DEMO_MODE=true in production.',
+  );
+  vi.resetModules();
+  vi.stubEnv('DEMO_MODE', 'true');
+  vi.stubEnv('MAIL_REDIRECT_TO', 'demo@example.test');
+  await expect(import('../src/config/env.js')).resolves.toHaveProperty(
+    'config.EMAIL_DELIVERY',
+    'capture',
+  );
+});
+test.each(['', 'support@example.test'])(
+  'Reply-To is optional and accepts an email address',
+  async (address) => {
+    vi.stubEnv('MAIL_REPLY_TO', address);
+    const { config } = await import('../src/config/env.js');
+    expect(config.MAIL_REPLY_TO).toBe(address || undefined);
+  },
+);
+test('invalid Reply-To reports only the field name', async () => {
+  vi.stubEnv('MAIL_REPLY_TO', 'not an address');
+  await expect(import('../src/config/env.js')).rejects.toThrow('MAIL_REPLY_TO');
+});

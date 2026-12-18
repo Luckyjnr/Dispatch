@@ -86,3 +86,24 @@ test('email delivery labels use recorded outcomes, not in-flight attempt counts'
   expect(emailDeliveryState({ ...inFlight, status: 'sent' })).toBe('waiting');
   expect(emailDeliveryState()).toBe('not_queued');
 });
+
+test('captured email has a distinct state and its preview iframe has no script permissions', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { emailDeliveryState } = await import('../web/lib/email.js');
+  expect(
+    emailDeliveryState({
+      status: 'captured',
+      sentAt: null,
+      lastErrorCode: null,
+    }),
+  ).toBe('captured');
+  const component = await readFile(
+    new URL('../web/components/email-delivery.tsx', import.meta.url),
+    'utf8',
+  );
+  expect(component).toContain('sandbox=""');
+  expect(component).toContain('srcDoc={email.html}');
+  expect(component).not.toContain('allow-scripts');
+  expect(component).not.toContain('allow-same-origin');
+  expect(component).toContain('Demo: this email was not sent.');
+});

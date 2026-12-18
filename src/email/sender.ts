@@ -11,6 +11,7 @@ export type EmailMessage = {
   text: string;
   html?: string;
   messageId: string;
+  replyTo?: string;
 };
 export interface EmailTransport {
   sendMail(message: EmailMessage): Promise<unknown>;
@@ -91,11 +92,12 @@ export async function sendPendingEmails({
   limit = 20,
   transport,
 }: { limit?: number; transport?: EmailTransport } = {}) {
-  if (config.MAIL_PROVIDER === 'smtp')
+  const capture = config.EMAIL_DELIVERY === 'capture';
+  if (!capture && config.MAIL_PROVIDER === 'smtp')
     assertMailHost(config.MAIL_HOST, config.NODE_ENV);
   if (!Number.isSafeInteger(limit) || limit < 1)
     throw new Error('Email limit must be a positive integer.');
-  const mailer = transport ?? createTransport();
+  const mailer = capture ? undefined : (transport ?? createTransport());
   const client = await pool.connect();
   let connectionError: Error | undefined;
   const onClientError = (error: Error) => {
@@ -105,7 +107,12 @@ export async function sendPendingEmails({
   function assertConnection() {
     if (connectionError) throw connectionError;
   }
-  const counts = { sent: 0, pending: 0, failed: 0 };
+  const counts = {
+    sent: 0,
+    pending: 0,
+    failed: 0,
+    ...(capture ? { captured: 0 } : {}),
+  };
   let inTransaction = false;
   try {
     await client.query('BEGIN');
@@ -116,9 +123,13 @@ export async function sendPendingEmails({
     // owned by this dedicated connection in finally, including unreturned rows.
     const claimed = await client.query<ClaimedEmail>(
       `
-      UPDATE emails SET attempts = CASE WHEN attempts < 5 THEN attempts + 1 ELSE attempts END,
+      UPDATE emails SET ${
+        capture
+          ? 'attempts = attempts'
+          : `attempts = CASE WHEN attempts < 5 THEN attempts + 1 ELSE attempts END,
         status = CASE WHEN attempts >= 5 THEN 'failed'::email_status ELSE status END,
-        last_error_code = CASE WHEN attempts >= 5 THEN 'RETRY_LIMIT' ELSE last_error_code END
+        last_error_code = CASE WHEN attempts >= 5 THEN 'RETRY_LIMIT' ELSE last_error_code END`
+      }
       WHERE status = 'pending' AND id IN (
         SELECT id FROM emails WHERE status = 'pending'
           AND pg_try_advisory_lock(hashtextextended('dispatch-email:' || id::text, 0))
@@ -140,12 +151,24 @@ export async function sendPendingEmails({
         counts.failed += 1;
         continue;
       }
+      if (capture) {
+        await client.query(
+          "UPDATE emails SET status = 'captured', captured_at = now(), last_error_code = null WHERE id = $1",
+          [email.id],
+        );
+        counts.captured = (counts.captured ?? 0) + 1;
+        continue;
+      }
+      if (!mailer) throw new Error('Email transport is not available.');
       let providerId: string | null = null;
       try {
         const result: unknown = await mailer.sendMail(
           redirectEmail(
             {
               from: config.MAIL_FROM,
+              ...(config.MAIL_REPLY_TO
+                ? { replyTo: config.MAIL_REPLY_TO }
+                : {}),
               to: email.toEmail,
               subject: email.subject,
               text: email.body,

@@ -58,7 +58,8 @@ export default async function ComplaintPage({
             </p>
             <h1>{customer.name ?? 'Customer'}</h1>
             <p>
-              {customer.email} · <LocalTime value={complaint.createdAt} />
+              {customer.email ? `${customer.email} · ` : ''}
+              <LocalTime value={complaint.createdAt} />
             </p>
             <span className={`inbox-status status-${status.colour}`}>
               <i />

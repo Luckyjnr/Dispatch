@@ -25,6 +25,11 @@ const schema = z
       .stringbool({ truthy: ['true'], falsy: ['false'] })
       .default(false),
     MAIL_PROVIDER: z.enum(['smtp', 'sendbyte']).default('smtp'),
+    EMAIL_DELIVERY: z.enum(['send', 'capture']).default('send'),
+    MAIL_REPLY_TO: z.preprocess(
+      (value) => (value === '' ? undefined : value),
+      z.email().optional(),
+    ),
     SENDBYTE_API_KEY: z
       .string()
       .regex(/^sk_(test|live)_.+$/)
@@ -111,6 +116,10 @@ if (!result.success) {
 }
 
 if (result.data.NODE_ENV === 'production') {
+  if (result.data.EMAIL_DELIVERY === 'capture' && !result.data.DEMO_MODE)
+    throw new Error(
+      'EMAIL_DELIVERY=capture requires DEMO_MODE=true in production.',
+    );
   if (
     result.data.MAIL_PROVIDER === 'sendbyte' &&
     /\.local\.?\s*>?\s*$/i.test(result.data.MAIL_FROM)

@@ -54,6 +54,7 @@ export class SendByteTransport implements EmailTransport {
       const response: unknown = await Promise.race([
         client.emails.send({
           from: message.from,
+          ...(message.replyTo ? { reply_to: message.replyTo } : {}),
           to: message.to,
           subject: message.subject,
           text: message.text,

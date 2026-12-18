@@ -724,7 +724,7 @@ test('activity filters audit noise before applying the limit', async () => {
   ]);
 });
 
-test('complaint detail exposes delivery metadata for the latest reply and never email bodies', async () => {
+test('complaint detail exposes delivery metadata for the latest reply and includes safely viewable email bodies', async () => {
   const complaintId = '30000000-0000-4000-8000-000000000001';
   const llm = new FakeLlm([
     JSON.stringify({
@@ -757,7 +757,7 @@ test('complaint detail exposes delivery metadata for the latest reply and never 
     sentAt: null,
     isLatestReply: true,
   });
-  expect(body.emails[0]).not.toHaveProperty('body');
+  expect(body.emails[0]?.body).toEqual(expect.any(String));
   const { sendPendingEmails } = await import('../src/email/sender.js');
   await sendPendingEmails({ transport: emailTransport });
   const delivered = z
@@ -765,7 +765,7 @@ test('complaint detail exposes delivery metadata for the latest reply and never 
     .parse(await (await get()).json());
   expect(delivered.emails[0]).toMatchObject({ status: 'sent', attempts: 1 });
   expect(typeof delivered.emails[0]?.sentAt).toBe('string');
-  expect(delivered.emails[0]).not.toHaveProperty('body');
+  expect(delivered.emails[0]?.body).toEqual(expect.any(String));
 });
 
 test('approval flushes Slack after payout and complaint metadata contains no webhook or payload', async () => {
@@ -941,30 +941,26 @@ test('viewer GETs contain neither tool names nor model escalation notes; admins 
   if (!complaint) throw new Error('Missing complaint');
   const note =
     'Private model note: lookup_order then request_refund then escalate_to_human.';
-  await testDb
-    .insert(agentRuns)
-    .values({
-      complaintId: complaint.id,
-      outcome: 'escalated',
-      steps: [
-        {
-          n: 1,
-          by: 'agent',
-          tool: 'escalate_to_human',
-          args: { reason: note },
-          result: { ok: true, data: { escalated: true } },
-        },
-      ],
-    });
-  await testDb
-    .insert(auditLog)
-    .values({
-      entityType: 'complaint',
-      entityId: complaint.id,
-      action: 'complaint.escalated',
-      actor: 'agent',
-      data: { reason: note },
-    });
+  await testDb.insert(agentRuns).values({
+    complaintId: complaint.id,
+    outcome: 'escalated',
+    steps: [
+      {
+        n: 1,
+        by: 'agent',
+        tool: 'escalate_to_human',
+        args: { reason: note },
+        result: { ok: true, data: { escalated: true } },
+      },
+    ],
+  });
+  await testDb.insert(auditLog).values({
+    entityType: 'complaint',
+    entityId: complaint.id,
+    action: 'complaint.escalated',
+    actor: 'agent',
+    data: { reason: note },
+  });
   const viewer = await signIn(true);
   for (const path of [
     '/api/me',
@@ -1009,4 +1005,42 @@ test('viewer GETs contain neither tool names nor model escalation notes; admins 
   ).toMatchObject({
     steps: [{ agentNote: note, raw: { tool: 'escalate_to_human' } }],
   });
+});
+
+test('captured emails are visible to admins and viewers, with addresses hidden from viewers', async () => {
+  const { emails } = await import('../src/db/schema.js');
+  const complaintId = '30000000-0000-4000-8000-000000000001';
+  await testDb.insert(emails).values({
+    kind: 'agent_reply',
+    dedupeKey: 'capture-view',
+    complaintId,
+    toEmail: 'ada@example.com',
+    subject: 'Your refund',
+    body: 'Contact staff@example.test about your refund.',
+    html: '<p>Contact staff@example.test</p>',
+    status: 'captured',
+    capturedAt: new Date(),
+  });
+  for (const viewer of [false, true]) {
+    const cookie = await signIn(viewer);
+    const result = await app.request(`/api/complaints/${complaintId}`, {
+      headers: { Cookie: cookie },
+    });
+    expect(result.status).toBe(200);
+    const body = z
+      .object({ emails: z.array(z.record(z.string(), z.unknown())) })
+      .parse(await result.json());
+    expect(body.emails[0]).toMatchObject({
+      recipientRole: 'Customer',
+      status: 'captured',
+      capturedAt: expect.any(String) as unknown,
+      html: expect.any(String) as unknown,
+      body: expect.any(String) as unknown,
+    });
+    if (viewer)
+      expect(JSON.stringify(body)).not.toMatch(
+        /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
+      );
+    else expect(body.emails[0]?.html).toContain('staff@example.test');
+  }
 });

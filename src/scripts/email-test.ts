@@ -14,20 +14,19 @@ if (!address.success) {
     const { createTransport, mailErrorCode } =
       await import('../email/sender.js');
     errorCode = mailErrorCode;
+    const email = renderEmail(
+      { subject: 'Dispatch test email', body: 'Dispatch email delivery test.' },
+      config.WEB_ORIGIN,
+    );
     const result: unknown = await createTransport().sendMail(
       redirectEmail(
         {
           from: config.MAIL_FROM,
           to: address.data,
           subject: 'Dispatch test email',
-          text: 'Dispatch email delivery test.',
-          html: renderEmail(
-            {
-              subject: 'Dispatch test email',
-              body: 'Dispatch email delivery test.',
-            },
-            config.WEB_ORIGIN,
-          ).html,
+          text: email.body,
+          html: email.html,
+          ...(config.MAIL_REPLY_TO ? { replyTo: config.MAIL_REPLY_TO } : {}),
           messageId: `<${randomUUID()}@dispatch.local>`,
         },
         config.MAIL_REDIRECT_TO,

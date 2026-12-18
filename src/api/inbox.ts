@@ -16,6 +16,13 @@ import { plainRefundReason } from '../../shared/problem-labels.js';
 import { ApiError } from './errors.js';
 import { describeStep, savedStep } from './trace.js';
 
+function hideAddresses(value: string): string {
+  return value.replace(
+    /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
+    '[address hidden]',
+  );
+}
+
 export const statuses = [
   'all',
   'waiting',
@@ -215,8 +222,12 @@ export async function complaintDetail(
   }));
   const notifications = await db
     .select({
+      id: emails.id,
       kind: emails.kind,
       subject: emails.subject,
+      body: emails.body,
+      html: emails.html,
+      capturedAt: emails.capturedAt,
       status: emails.status,
       toEmail: emails.toEmail,
       attempts: emails.attempts,
@@ -247,19 +258,36 @@ export async function complaintDetail(
     },
     emails: notifications.map(({ dedupeKey, ...email }) => ({
       ...email,
+      subject: role === 'admin' ? email.subject : hideAddresses(email.subject),
+      body: role === 'admin' ? email.body : hideAddresses(email.body),
+      html:
+        email.html === null || role === 'admin'
+          ? email.html
+          : hideAddresses(email.html),
+      recipientRole: email.kind === 'approval_needed' ? 'Approver' : 'Customer',
       toEmail:
-        email.kind === 'approval_needed'
-          ? (staffName(email.toEmail, directory) ?? 'Admin')
-          : email.toEmail,
+        role !== 'admin'
+          ? email.kind === 'approval_needed'
+            ? 'Approver'
+            : 'Customer'
+          : email.kind === 'approval_needed'
+            ? (staffName(email.toEmail, directory) ?? 'Admin')
+            : email.toEmail,
       isLatestReply: run !== undefined && dedupeKey === `agent-reply:${run.id}`,
     })),
     complaint: {
       id,
-      body: row.complaint.body,
+      body:
+        role === 'admin'
+          ? row.complaint.body
+          : hideAddresses(row.complaint.body),
       createdAt: row.complaint.createdAt,
       orderNumber: row.complaint.orderNumberMentioned,
     },
-    customer: { name: row.customer.name, email: row.customer.email },
+    customer: {
+      name: row.customer.name,
+      email: role === 'admin' ? row.customer.email : '',
+    },
     order: order
       ? {
           number: order.orderNumber,
@@ -306,7 +334,10 @@ export async function complaintDetail(
           provider: run.provider,
           costMicroUsd: run.costMicroUsd,
           outcome: run.outcome,
-          reply: run.finalReply,
+          reply:
+            role === 'admin' || run.finalReply === null
+              ? run.finalReply
+              : hideAddresses(run.finalReply),
           facts: run.facts,
           inputTokens: run.inputTokens,
           outputTokens: run.outputTokens,

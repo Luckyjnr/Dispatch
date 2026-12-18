@@ -84,7 +84,7 @@ test('saving an agent run queues exactly one matching final reply', async () => 
     dedupeKey: `agent-reply:${result.runId}`,
     complaintId,
     toEmail: 'ada@example.test',
-    body: result.reply,
+    body: `${result.reply}\n\nIf you have any questions, just reply to this email.`,
     status: 'pending',
     attempts: 0,
   });
@@ -110,7 +110,7 @@ test('paid receipt uses DB amount and order, and executing twice creates one ema
     refundId: refund.id,
     complaintId,
     subject: 'Your refund for order DSP-0001',
-    body: 'Your refund of $45.00 for order DSP-0001 has been paid. It can take 5 to 10 working days to show on your statement.',
+    body: 'Your refund of $45.00 for order DSP-0001 has been paid. It can take 5 to 10 working days to show on your statement.\n\nIf you have any questions, just reply to this email.',
   });
   expect(gateway.creates).toBe(1);
 });
@@ -284,7 +284,7 @@ test('rejection and definitive failure queue separate plain notifications', asyn
     'refund_rejected',
   ]);
   expect(rows.find((row) => row.kind === 'refund_rejected')?.body).toBe(
-    "We looked at your request for order DSP-0001 and couldn't approve the refund. A member of our team will contact you.",
+    "We looked at your request for order DSP-0001 and couldn't approve the refund. A member of our team will contact you.\n\nIf you have any questions, just reply to this email.",
   );
   expect(rows.find((row) => row.kind === 'refund_failed')?.body).toContain(
     'Our team will be in touch.',

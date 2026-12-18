@@ -318,3 +318,15 @@ test.each([
     expect(sendMail).toHaveBeenCalledTimes(5);
   },
 );
+
+test('SendByte uses the SDK reply_to field without changing idempotency', async () => {
+  const http = vi.fn<typeof fetch>().mockResolvedValue(response());
+  await new SendByteTransport('sk_test_fake', http).sendMail({
+    ...message,
+    replyTo: 'support@example.test',
+  });
+  expect(requestBody(http.mock.calls[0]?.[1])).toMatchObject({
+    reply_to: 'support@example.test',
+    idempotency_key: message.messageId,
+  });
+});

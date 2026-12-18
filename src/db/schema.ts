@@ -263,6 +263,7 @@ export const emailStatus = pgEnum('email_status', [
   'pending',
   'sent',
   'failed',
+  'captured',
 ]);
 export const emails = pgTable(
   'emails',
@@ -276,6 +277,7 @@ export const emails = pgTable(
     refundId: uuid('refund_id'),
     toEmail: text('to_email').notNull(),
     providerId: text('provider_id'),
+    capturedAt: timestamp('captured_at', { withTimezone: true }),
     subject: text('subject').notNull(),
     body: text('body').notNull(),
     html: text('html'),

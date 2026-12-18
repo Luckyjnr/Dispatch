@@ -46,7 +46,7 @@ Run commands on the VPS unless a block is labelled Mac.
    preserve literal values). Never paste a resolved Compose config into logs.
 
    Keep `NODE_ENV=production`, `WEB_ORIGIN=https://dispatchrefunds.tech`,
-   `MAIL_PROVIDER=sendbyte`, `DEMO_MODE=true`, and a valid `MAIL_REDIRECT_TO` you
+   `MAIL_PROVIDER=sendbyte`, `EMAIL_DELIVERY=capture`, `DEMO_MODE=true`, and a valid `MAIL_REDIRECT_TO` you
    control. SendByte needs a live `sk_live_` key with **send_only** scope and a
    verified `mail.noahlucky.com` sending domain. `MAIL_FROM` must use that domain.
    Stripe must have an `sk_test_` key even though the server runs in production.
@@ -60,6 +60,7 @@ Run commands on the VPS unless a block is labelled Mac.
    ```
 
    No output means none were found. Remove unused commented placeholders too.
+
 5. Create the proxy network once and start the shared proxy:
 
    ```sh
@@ -70,6 +71,7 @@ Run commands on the VPS unless a block is labelled Mac.
 
    See [the shared proxy guide](../deploy/caddy/README.md) before adding other
    projects. Keep its certificate volumes. A 502 is expected until web is running.
+
 6. On the Mac, deploy:
 
    ```sh
@@ -136,8 +138,7 @@ LLM cost. Historical demo creation times are preserved; billing uses the real da
 
 This command never sends email or Slack. It queues the usual outbox entries in
 the normal transactions. After `up -d`, the worker uses the normal sender, which
-redirects every demo email to `MAIL_REDIRECT_TO`; original recipients stay in the
-database. Never run a reset while visitors or the worker are changing the database.
+uses `EMAIL_DELIVERY=capture` for the public demo: messages are stored and shown on the case page, never sent to a provider. Capture mode requires `DEMO_MODE=true` in production. `MAIL_REDIRECT_TO` remains required as a safety net if send mode is enabled; original recipients stay in the database. Set optional `MAIL_REPLY_TO` to a monitored inbox for real sends. Never run a reset while visitors or the worker are changing the database.
 
 Production containers execute compiled JavaScript with `node`, including one-off
 setup commands. Do not use pnpm inside runtime containers: its dependency checks

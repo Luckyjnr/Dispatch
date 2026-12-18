@@ -14,6 +14,19 @@ export function EmailDelivery({ email }: { email?: CustomerEmail }) {
     return (
       <p className="email-delivery">No email has been queued for this reply.</p>
     );
+  if (state === 'captured')
+    return (
+      <p className="email-delivery">
+        Captured
+        {email.capturedAt ? (
+          <>
+            {' '}
+            at <LocalTime value={email.capturedAt} />
+          </>
+        ) : null}
+        . Not sent.
+      </p>
+    );
   if (state === 'sent' && email.sentAt)
     return (
       <p className="email-delivery">
@@ -42,9 +55,48 @@ export function EmailList({ emails }: { emails: CustomerEmail[] }) {
         <ul className="email-list">
           {emails.map((email, index) => (
             <li key={`${email.kind}:${email.createdAt}:${String(index)}`}>
-              <strong>{kinds[email.kind]}</strong>
+              <strong>
+                {email.recipientRole} · {kinds[email.kind]}
+              </strong>
               <p>{email.subject}</p>
               <EmailDelivery email={email} />
+              {email.status === 'captured' && (
+                <p className="muted">
+                  Demo: this email was not sent. This is exactly what the
+                  customer would receive.
+                </p>
+              )}
+              <details>
+                <summary className="button outline">View full email</summary>
+                {email.html ? (
+                  <iframe
+                    title={`${email.recipientRole} email: ${email.subject}`}
+                    srcDoc={email.html}
+                    sandbox=""
+                    referrerPolicy="no-referrer"
+                    style={{
+                      width: '100%',
+                      height: 650,
+                      border: '1px solid #ececec',
+                      background: '#ffffff',
+                    }}
+                  />
+                ) : (
+                  <pre
+                    style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+                  >
+                    {email.body}
+                  </pre>
+                )}
+                <details>
+                  <summary>Plain text</summary>
+                  <pre
+                    style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+                  >
+                    {email.body}
+                  </pre>
+                </details>
+              </details>
               <p className="muted">
                 Created <LocalTime value={email.createdAt} />
               </p>
