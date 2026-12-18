@@ -215,3 +215,7 @@ Built by **Noah Lucky**.
 
 [noahlucky.com](https://noahlucky.com) ·
 [LinkedIn](https://www.linkedin.com/in/noahlucky)
+
+## Licence
+
+© 2026 Noah Lucky. All rights reserved. The code is public to read. For any other use, contact me through https://noahlucky.com.

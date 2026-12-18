@@ -20,3 +20,7 @@ evals/dev/runs/
 evals/holdout/runs/
 
 /email-previews/
+
+# Private local working material; never include in the public repository.
+/notes/
+/evals/holdout/
