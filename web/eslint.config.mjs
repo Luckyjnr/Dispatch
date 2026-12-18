@@ -1,3 +1,4 @@
+import { webBoundaryRule } from './scripts/check-imports.ts';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import nextVitals from 'eslint-config-next/core-web-vitals';
 import nextTypescript from 'eslint-config-next/typescript';
@@ -19,6 +20,12 @@ export default defineConfig([
         tsconfigRootDir: import.meta.dirname,
       },
     },
+  },
+  {
+    plugins: {
+      dispatch: { rules: { 'web-import-boundaries': webBoundaryRule } },
+    },
+    rules: { 'dispatch/web-import-boundaries': 'error' },
   },
   prettier,
   globalIgnores(['.next/**', 'next-env.d.ts']),

@@ -6,7 +6,7 @@ export const stats = {
   hiddenTotal: 20,
   // Default APPROVAL_THRESHOLD_CENTS=50000 in .env.example (policy rule 5.1).
   approvalLimitDollars: 500,
-  // The reproducible concurrent-request demo in src/scripts/demo-race.ts.
+  // The reproducible concurrent-request demo run with the backend demo:race script.
   raceRequests: 10,
   raceRefunds: 1,
 } as const;

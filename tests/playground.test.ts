@@ -5,7 +5,7 @@ import { z } from 'zod';
 import {
   playgroundScenarios,
   playgroundTabIndex,
-} from '../web/lib/playground-scenarios.js';
+} from '../shared/playground-scenarios.js';
 import { complaintFactsSchema } from '../src/agent/complaint-facts.js';
 import { seedDatabase } from '../src/db/seed.js';
 import {

@@ -5,10 +5,11 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3000",
-    "build": "next build",
+    "build": "pnpm check:imports && next build",
     "start": "next start --port 3000",
     "typecheck": "next typegen && tsc --noEmit",
-    "lint": "eslint ."
+    "lint": "pnpm check:imports && eslint .",
+    "check:imports": "node scripts/check-imports.ts"
   },
   "dependencies": {
     "next": "16.4.5",

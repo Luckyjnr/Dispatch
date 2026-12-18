@@ -27,3 +27,14 @@ payment safety.
 
 Public landing figures are in `content/stats.ts`, with their sources. Dashboard
 figures always come from the API. No evaluation datasets are loaded by the web app.
+
+Web imports must stay inside the web package or shared modules. Node builtins
+and dependencies declared by this package are allowed. `pnpm check:imports`
+checks source, configuration and comments for backend references, including
+type imports, re-exports, dynamic imports and require calls. The same boundary
+is enforced by the `dispatch/web-import-boundaries` ESLint rule. The check runs
+before lint, regular builds and the production Docker build.
+
+Whenever web files or Dockerfiles change, verify with
+`docker compose -f compose.prod.yml build`; local builds can accidentally see
+backend files that are deliberately absent from the web image.

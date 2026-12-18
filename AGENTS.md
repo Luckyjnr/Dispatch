@@ -32,6 +32,8 @@ Mailpit for local email, Slack incoming webhook for alerts, Vitest.
 8. Pin exact dependency versions at least 2 weeks old. Never bypass pnpm `minimumReleaseAge`.
 9. Every change: run `pnpm typecheck`, `pnpm lint`, `pnpm test`, then commit with a
    conventional message (feat:, fix:, chore:, docs:).
+   Whenever web/ or a Dockerfile changes, verify with `docker compose -f compose.prod.yml build`
+   before reporting a successful build; a local Next build alone is not sufficient.
 10. Keep explanations in plain, simple English.
 
 ## Where things are
