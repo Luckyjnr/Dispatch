@@ -14,8 +14,9 @@ COPY shared ./shared
 RUN pnpm build:server
 
 FROM base AS production-dependencies
-COPY --from=build /app/package.json /app/pnpm-lock.yaml ./
-RUN pnpm install --prod --frozen-lockfile --ignore-scripts
+COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=build /app/web/package.json ./web/package.json
+RUN pnpm --filter dispatch --fail-if-no-match install --prod --frozen-lockfile --ignore-scripts
 
 FROM base AS runtime
 ENV NODE_ENV=production
