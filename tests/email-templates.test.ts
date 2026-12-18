@@ -3,6 +3,7 @@ import { describe, expect, test } from 'vitest';
 import { previewEmails } from '../src/email/preview-samples.js';
 import {
   approvalEmail,
+  customerReplySubject,
   renderEmail,
   refundEmail,
 } from '../src/email/templates.js';
@@ -126,7 +127,7 @@ test('approval summary includes currency and queue age, with a review-only case 
 test('customer text is retained exactly and links reject unsafe origins or schemes', () => {
   const body = 'Hello <customer>\n\nYour request is under review.';
   expect(
-    renderEmail({ subject: 'Your message to Dispatch', body }, origin).body,
+    renderEmail({ subject: 'About your order DSP-0001', body }, origin).body,
   ).toBe(`${body}\n\nIf you have any questions, just reply to this email.`);
   expect(() =>
     renderEmail({ subject: 'Test', body }, 'javascript:alert(1)'),
@@ -197,4 +198,15 @@ test('email logo is a transparent 2x PNG with fixed display dimensions', async (
   expect(png.readUInt32BE(16)).toBe(240);
   expect(png.readUInt32BE(20)).toBe(64);
   expect(png[25]).toBe(6); // RGBA, including the exported transparent background.
+});
+
+test('reply subjects use the order number when known without guessing one', () => {
+  expect(customerReplySubject('DSP-0015')).toBe('About your order DSP-0015');
+  expect(customerReplySubject(null)).toBe('About your refund request');
+  expect(previewEmails()['agent-reply-approved'].subject).toBe(
+    'About your order DSP-0001',
+  );
+  expect(previewEmails()['agent-reply-escalated'].subject).toBe(
+    'About your refund request',
+  );
 });

@@ -2288,6 +2288,11 @@ svg {
   font-size: 12px;
 }
 .refund-value {
+  font-family: var(--font-geist), system-ui, sans-serif;
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
   font-size: 28px;
 }
 .run-details dd {

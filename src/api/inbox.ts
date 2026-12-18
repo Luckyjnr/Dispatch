@@ -1,9 +1,12 @@
+import { caseHistory } from './case-history.js';
+import { hideAddresses, withoutEmailAddresses } from './privacy.js';
 import { staffDirectory, staffName } from '../auth/staff.js';
 import { and, desc, eq, ilike, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db/client.js';
 import {
   agentRuns,
+  auditLog,
   complaints,
   customers,
   emails,
@@ -15,13 +18,6 @@ import { config } from '../config/env.js';
 import { plainRefundReason } from '../../shared/problem-labels.js';
 import { ApiError } from './errors.js';
 import { describeStep, savedStep } from './trace.js';
-
-function hideAddresses(value: string): string {
-  return value.replace(
-    /[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi,
-    '[address hidden]',
-  );
-}
 
 export const statuses = [
   'all',
@@ -202,6 +198,19 @@ export async function complaintDetail(
       ),
     )
     .limit(1);
+  const paymentEvents = refund
+    ? await db
+        .select({ action: auditLog.action, createdAt: auditLog.createdAt })
+        .from(auditLog)
+        .where(
+          and(
+            eq(auditLog.entityType, 'refund'),
+            eq(auditLog.entityId, refund.id),
+          ),
+        )
+        .orderBy(auditLog.createdAt, auditLog.id)
+    : [];
+  const history = caseHistory(refund, paymentEvents, directory);
   const parsed = z.array(savedStep).safeParse(run?.steps ?? []);
   const steps = (parsed.success ? parsed.data : []).map((step) => ({
     n: step.n,
@@ -251,7 +260,8 @@ export async function complaintDetail(
     .where(eq(refunds.complaintId, id))
     .orderBy(desc(slackNotifications.createdAt), desc(slackNotifications.id))
     .limit(1);
-  return {
+  const response = {
+    history,
     slack: {
       configured: Boolean(config.SLACK_WEBHOOK_URL),
       notification: slack ?? null,
@@ -347,4 +357,5 @@ export async function complaintDetail(
       : null,
     steps,
   };
+  return role === 'admin' ? response : withoutEmailAddresses(response);
 }

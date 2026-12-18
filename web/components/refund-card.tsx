@@ -26,7 +26,7 @@ export function RefundCard({
       <h2>Refund</h2>
       {refund ? (
         <>
-          <strong className="refund-value mono">{money(refund.amount)}</strong>
+          <strong className="refund-value">{money(refund.amount)}</strong>
           <p className={`status-label status-${status.colour}`}>
             {status.label}
           </p>

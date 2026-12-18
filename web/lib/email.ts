@@ -11,3 +11,14 @@ export function emailDeliveryState(email?: {
     return 'retrying';
   return 'waiting';
 }
+
+export function emailRecipient(
+  email: { toEmail: string; recipientRole: 'Customer' | 'Approver' },
+  showAddress = false,
+) {
+  return showAddress
+    ? email.toEmail
+    : email.recipientRole === 'Customer'
+      ? 'the customer'
+      : 'the approver';
+}

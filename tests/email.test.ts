@@ -81,6 +81,7 @@ test('saving an agent run queues exactly one matching final reply', async () => 
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({
     kind: 'agent_reply',
+    subject: 'About your order DSP-0001',
     dedupeKey: `agent-reply:${result.runId}`,
     complaintId,
     toEmail: 'ada@example.test',

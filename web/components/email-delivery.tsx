@@ -1,5 +1,5 @@
 import type { CustomerEmail } from '../lib/contracts';
-import { emailDeliveryState } from '../lib/email';
+import { emailDeliveryState, emailRecipient } from '../lib/email';
 import { LocalTime } from './local-time';
 const kinds = {
   approval_needed: 'Approval requested',
@@ -8,7 +8,13 @@ const kinds = {
   refund_rejected: 'Refund rejected',
   refund_failed: 'Refund payment failed',
 };
-export function EmailDelivery({ email }: { email?: CustomerEmail }) {
+export function EmailDelivery({
+  email,
+  showAddress = false,
+}: {
+  email?: CustomerEmail;
+  showAddress?: boolean;
+}) {
   const state = emailDeliveryState(email);
   if (!email)
     return (
@@ -30,7 +36,8 @@ export function EmailDelivery({ email }: { email?: CustomerEmail }) {
   if (state === 'sent' && email.sentAt)
     return (
       <p className="email-delivery">
-        Emailed to {email.toEmail} at <LocalTime value={email.sentAt} />
+        Emailed to {emailRecipient(email, showAddress)} at{' '}
+        <LocalTime value={email.sentAt} />
       </p>
     );
   if (state === 'failed')
@@ -45,7 +52,13 @@ export function EmailDelivery({ email }: { email?: CustomerEmail }) {
     </p>
   );
 }
-export function EmailList({ emails }: { emails: CustomerEmail[] }) {
+export function EmailList({
+  emails,
+  showAddress = false,
+}: {
+  emails: CustomerEmail[];
+  showAddress?: boolean;
+}) {
   return (
     <section className="panel detail-card">
       <h2>Emails</h2>
@@ -59,7 +72,7 @@ export function EmailList({ emails }: { emails: CustomerEmail[] }) {
                 {email.recipientRole} · {kinds[email.kind]}
               </strong>
               <p>{email.subject}</p>
-              <EmailDelivery email={email} />
+              <EmailDelivery email={email} showAddress={showAddress} />
               {email.status === 'captured' && (
                 <p className="muted">
                   Demo: this email was not sent. This is exactly what the
@@ -97,9 +110,6 @@ export function EmailList({ emails }: { emails: CustomerEmail[] }) {
                   </pre>
                 </details>
               </details>
-              <p className="muted">
-                Created <LocalTime value={email.createdAt} />
-              </p>
             </li>
           ))}
         </ul>

@@ -131,6 +131,14 @@ export const emailSchema = z.object({
 });
 export type CustomerEmail = z.infer<typeof emailSchema>;
 export const complaintDetailSchema = z.object({
+  history: z.array(
+    z.object({
+      by: z.enum(['person', 'payment']),
+      text: z.string(),
+      at: z.iso.datetime(),
+      change: z.enum(['approved', 'paid', 'rejected', 'marked as failed']),
+    }),
+  ),
   slack: z.object({
     configured: z.boolean(),
     notification: z

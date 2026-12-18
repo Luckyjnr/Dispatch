@@ -1044,3 +1044,37 @@ test('captured emails are visible to admins and viewers, with addresses hidden f
     else expect(body.emails[0]?.html).toContain('staff@example.test');
   }
 });
+
+test('case history includes person and payment steps, but nothing extra while waiting', async () => {
+  const refund = await pending();
+  const cookie = await signIn(true);
+  const load = async () => {
+    const response = await app.request(
+      `/api/complaints/${refund.complaintId ?? ''}`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(response.status).toBe(200);
+    return z
+      .object({
+        history: z.array(
+          z.object({ by: z.string(), text: z.string(), at: z.string() }),
+        ),
+      })
+      .parse(await response.json());
+  };
+  expect((await load()).history).toEqual([]);
+  const admin = await signIn();
+  expect(
+    (await post(`/api/refunds/${refund.id}/approve`, {}, admin)).status,
+  ).toBe(200);
+  const body = await load();
+  expect(body.history.map((event) => event.by)).toEqual(['person', 'payment']);
+  expect(body.history.map((event) => event.text)).toEqual([
+    `Approved by ${config.ADMIN_DISPLAY_NAME}`,
+    'Paid through Stripe',
+  ]);
+  expect(
+    body.history[0]?.at.localeCompare(body.history[1]?.at ?? ''),
+  ).toBeLessThanOrEqual(0);
+  expect(JSON.stringify(body)).not.toContain(config.ADMIN_EMAIL);
+});

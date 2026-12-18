@@ -1,3 +1,4 @@
+import { replyStatusChange } from '../../../lib/case-history';
 import { signInPath } from '../../../../shared/sign-in-return';
 import Link from 'next/link';
 import { EmailDelivery, EmailList } from '../../../components/email-delivery';
@@ -42,7 +43,11 @@ export default async function ComplaintPage({
     loadComplaint(id),
     apiGet('/api/dashboard/summary', summarySchema),
   ]);
-  const { complaint, customer, order, refund, latestRun, steps } = data;
+  const { complaint, customer, order, refund, latestRun, steps, history } =
+    data;
+  const replyEmail = data.emails.find((email) => email.isLatestReply);
+  const replyChange = replyStatusChange(replyEmail, history);
+  const lastStep = Math.max(0, ...steps.map((step) => step.n));
   const status = statusInfo(refund?.status ?? latestRun?.outcome);
   return (
     <div className="dashboard-shell">
@@ -84,10 +89,16 @@ export default async function ComplaintPage({
             </section>
             <section className="panel detail-card">
               <h2>What happened</h2>
-              {steps.length ? (
+              {steps.length || history.length ? (
                 <ol className="trace-list">
                   {steps.map((step) => (
                     <TraceStep key={step.n} step={step} />
+                  ))}
+                  {history.map((event, index) => (
+                    <TraceStep
+                      key={`${event.by}:${event.at}:${String(index)}`}
+                      step={{ n: lastStep + index + 1, ...event }}
+                    />
                   ))}
                 </ol>
               ) : (
@@ -99,9 +110,16 @@ export default async function ComplaintPage({
               <p className="plain-copy">
                 {latestRun?.reply ?? 'No reply has been recorded yet.'}
               </p>
+              {replyChange && (
+                <p className="muted">
+                  {replyChange.label} at <LocalTime value={replyChange.at} />,
+                  before the refund was {replyChange.change}.
+                </p>
+              )}
               {latestRun && (
                 <EmailDelivery
-                  email={data.emails.find((email) => email.isLatestReply)}
+                  email={replyEmail}
+                  showAddress={user.role === 'admin'}
                 />
               )}
             </section>
@@ -139,7 +157,10 @@ export default async function ComplaintPage({
               )}
             </section>
             <RefundCard refund={refund} role={user.role} />
-            <EmailList emails={data.emails} />
+            <EmailList
+              emails={data.emails}
+              showAddress={user.role === 'admin'}
+            />
             <section className="panel detail-card">
               <h2>Slack</h2>
               {data.slack.notification?.status === 'sent' &&

@@ -1,4 +1,9 @@
-import { approvalEmail, refundEmail, renderEmail } from './templates.js';
+import {
+  approvalEmail,
+  refundEmail,
+  renderEmail,
+  customerReplySubject,
+} from './templates.js';
 
 /** Offline fixtures only: no database, configuration loading or delivery. */
 export function previewEmails() {
@@ -21,7 +26,7 @@ export function previewEmails() {
     ),
     'agent-reply-approved': renderEmail(
       {
-        subject: 'Your message to Dispatch',
+        subject: customerReplySubject('DSP-0001'),
         status: 'approved',
         heading: 'An update on your message',
         body: "We've approved a refund of $45.00 for order DSP-0001. Thank you for letting us know.",
@@ -30,7 +35,7 @@ export function previewEmails() {
     ),
     'agent-reply-waiting': renderEmail(
       {
-        subject: 'Your message to Dispatch',
+        subject: customerReplySubject('DSP-0007'),
         status: 'pending_approval',
         heading: 'An update on your message',
         body: "We've received your refund request for $750.00 on order DSP-0007. Our team is reviewing it and will be in touch.",
@@ -39,7 +44,7 @@ export function previewEmails() {
     ),
     'agent-reply-escalated': renderEmail(
       {
-        subject: 'Your message to Dispatch',
+        subject: customerReplySubject(null),
         status: 'escalated',
         heading: 'An update on your message',
         body: 'Thanks for getting in touch. A member of our team will review your message and reply to you directly.',
@@ -48,7 +53,7 @@ export function previewEmails() {
     ),
     'agent-reply-already-refunded': renderEmail(
       {
-        subject: 'Your message to Dispatch',
+        subject: customerReplySubject('DSP-0001'),
         status: 'no_refund',
         heading: 'An update on your message',
         body: 'Order DSP-0001 has already been refunded. If something else is wrong, please reply and our team will help.',

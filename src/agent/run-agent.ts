@@ -1,4 +1,4 @@
-import { renderEmail } from '../email/templates.js';
+import { renderEmail, customerReplySubject } from '../email/templates.js';
 import { demoCreatedAt } from '../db/demo-dates.js';
 import OpenAI from 'openai';
 import { randomUUID } from 'node:crypto';
@@ -592,7 +592,11 @@ export async function runAgent(
       toEmail: customer.email,
       ...renderEmail(
         {
-          subject: 'Your message to Dispatch',
+          subject: customerReplySubject(
+            orderNumber ??
+              complaint.orderNumberMentioned ??
+              (extraction.ok ? extraction.facts.orderNumber : null),
+          ),
           body: reply,
           heading: 'An update on your message',
           status: refund?.status ?? outcome,

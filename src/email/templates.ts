@@ -104,6 +104,13 @@ function plain(value: string): string {
     .trim();
 }
 
+export function customerReplySubject(
+  orderNumber: string | null | undefined,
+): string {
+  const order = orderNumber?.replace(/[\r\n]+/g, ' ').trim();
+  return order ? `About your order ${order}` : 'About your refund request';
+}
+
 export function refundEmail(
   input: { status: string; amount: number; orderNumber: string },
   origin: string,

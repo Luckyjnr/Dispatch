@@ -107,3 +107,21 @@ test('captured email has a distinct state and its preview iframe has no script p
   expect(component).not.toContain('allow-same-origin');
   expect(component).toContain('Demo: this email was not sent.');
 });
+
+test('case email list shows delivery time only and refund amount has no spaced monospace styling', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { money } = await import('../web/lib/format.js');
+  expect(money(90000)).toBe('$900.00');
+  const email = await readFile(
+    new URL('../web/components/email-delivery.tsx', import.meta.url),
+    'utf8',
+  );
+  expect(email).not.toContain('value={email.createdAt}');
+  expect(email).toContain('emailRecipient(email, showAddress)');
+  const card = await readFile(
+    new URL('../web/components/refund-card.tsx', import.meta.url),
+    'utf8',
+  );
+  expect(card).toContain('className="refund-value"');
+  expect(card).not.toContain('refund-value mono');
+});

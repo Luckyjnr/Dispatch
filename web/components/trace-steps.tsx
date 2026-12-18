@@ -1,11 +1,13 @@
 'use client';
+import { LocalTime } from './local-time';
 import { useId, useState } from 'react';
 export function TraceStep({
   step,
 }: {
   step: {
     n: number;
-    by: 'agent' | 'code';
+    by: 'agent' | 'code' | 'person' | 'payment';
+    at?: string;
     text: string;
     raw?: unknown;
     agentNote?: string;
@@ -19,6 +21,11 @@ export function TraceStep({
       <div>
         <span className="trace-by mono">{step.by.toUpperCase()}</span>
         <p className="plain-copy">{step.text}</p>
+        {step.at && (
+          <p className="muted">
+            <LocalTime value={step.at} />
+          </p>
+        )}
         {step.agentNote && (
           <div className="agent-note">
             <strong>Agent&apos;s note</strong>
