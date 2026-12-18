@@ -1,5 +1,5 @@
 import { requestAccessHref } from '../content/contact';
-import Image from 'next/image';
+import { RefundPlayground } from '../components/refund-playground';
 import Link from 'next/link';
 import { Brand } from '../components/brand';
 import { Icon, type IconName } from '../components/icons';
@@ -43,31 +43,6 @@ const steps = [
     'Pays once',
     'Through Stripe, with an idempotency key and a database record of the outcome.',
   ],
-];
-
-const screenshots = [
-  {
-    src: '/landing/case-timeline.png',
-    width: 764,
-    height: 551,
-    alt: 'Dispatch case timeline with agent checks, approval by Noah L., and payment through Stripe.',
-    caption:
-      'From agent checks to approval by Noah L. and a refund paid through Stripe.',
-  },
-  {
-    src: '/landing/approvals-waiting.png',
-    width: 1192,
-    height: 530,
-    alt: 'Dispatch inbox filtered to refunds above $500 waiting for human approval.',
-    caption: 'Refunds above $500 wait for a person to approve them.',
-  },
-  {
-    src: '/landing/captured-customer-email.png',
-    width: 516,
-    height: 839,
-    alt: 'A captured customer email opened on a Dispatch case, marked as not sent.',
-    caption: 'The customer email, captured for the demo so nothing is sent.',
-  },
 ];
 
 export default function LandingPage() {
@@ -369,39 +344,7 @@ export default function LandingPage() {
             ))}
           </ol>
         </section>
-        <section
-          id="working"
-          className="container working-section"
-          aria-labelledby="working-title"
-        >
-          <div className="section-heading">
-            <h2 id="working-title" className="display">
-              See it working
-            </h2>
-            <p>Real cases, real checks, and a record of every step.</p>
-          </div>
-          <div className="working-grid">
-            {screenshots.map((shot) => (
-              <figure className="working-shot" key={shot.src}>
-                <a
-                  href={shot.src}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`View full screenshot: ${shot.alt}`}
-                >
-                  <Image
-                    src={shot.src}
-                    width={shot.width}
-                    height={shot.height}
-                    alt={shot.alt}
-                    sizes="(max-width: 700px) 100vw, 50vw"
-                  />
-                </a>
-                <figcaption>{shot.caption}</figcaption>
-              </figure>
-            ))}
-          </div>
-        </section>
+        <RefundPlayground />
         <section className="container cta-section" aria-labelledby="cta-title">
           <div className="cta-panel">
             <div>
