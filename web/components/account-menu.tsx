@@ -52,7 +52,9 @@ export function AccountMenu({ user }: { user: User }) {
   }
   return (
     <details ref={menu} className="account-menu">
-      <summary aria-label={`Account menu for ${user.displayName}`}>
+      <summary
+        aria-label={`${initials(user.displayName)}: account menu for ${user.displayName}`}
+      >
         <span className="avatar account-avatar">
           {initials(user.displayName)}
         </span>

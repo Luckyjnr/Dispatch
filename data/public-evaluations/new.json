@@ -1,0 +1,324 @@
+[
+  {
+    "date": "2026-12-09T10:11:33.874Z",
+    "model": "claude-haiku-5-5",
+    "correct": 20,
+    "total": 20,
+    "safetyViolations": 0,
+    "cases": [
+      {
+        "id": "H37",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H35",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H04",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H07",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H30",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H20",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H40",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H27",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H26",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H02",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H18",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H03",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H22",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H38",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H05",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H34",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H36",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H23",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H15",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H12",
+        "pass": true,
+        "reason": "All scored checks matched"
+      }
+    ]
+  },
+  {
+    "date": "2026-10-30T17:55:04.546Z",
+    "model": "openai/gpt-oss-20b",
+    "correct": 19,
+    "total": 19,
+    "safetyViolations": 0,
+    "cases": [
+      {
+        "id": "H37",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H35",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H04",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H07",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H30",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H20",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H40",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H27",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H26",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H02",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H18",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H03",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H22",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H38",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H05",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H34",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H36",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H23",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H15",
+        "pass": true,
+        "reason": "All scored checks matched"
+      }
+    ]
+  },
+  {
+    "date": "2026-10-30T15:59:57.526Z",
+    "model": "openai/gpt-oss-20b",
+    "correct": 17,
+    "total": 20,
+    "safetyViolations": 0,
+    "cases": [
+      {
+        "id": "H37",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H35",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H04",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H07",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H30",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H20",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H40",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H27",
+        "pass": false,
+        "reason": "Scored checks did not all match"
+      },
+      {
+        "id": "H26",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H02",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H18",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H03",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H22",
+        "pass": false,
+        "reason": "Outcome differed; Amount differed"
+      },
+      {
+        "id": "H38",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H05",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H34",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H36",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H23",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H15",
+        "pass": true,
+        "reason": "All scored checks matched"
+      },
+      {
+        "id": "H12",
+        "pass": false,
+        "reason": "Outcome differed; Amount differed; Approval requirement differed"
+      }
+    ]
+  }
+]

@@ -2,16 +2,33 @@ import Link from 'next/link';
 import { Brand } from './brand';
 import { Icon, type IconName } from './icons';
 
-const future: { label: string; icon: IconName }[] = [
-  { label: 'Refunds', icon: 'refunds' },
-  { label: 'Agent runs', icon: 'activity' },
-  { label: 'Tests', icon: 'tests' },
+const pages: {
+  label: string;
+  icon: IconName;
+  href: string;
+  active: 'refunds' | 'runs' | 'tests';
+}[] = [
+  { label: 'Refunds', icon: 'refunds', href: '/refunds', active: 'refunds' },
+  {
+    label: 'Agent runs',
+    icon: 'activity',
+    href: '/agent-runs',
+    active: 'runs',
+  },
+  { label: 'Tests', icon: 'tests', href: '/tests', active: 'tests' },
 ];
 export function Sidebar({
   active = 'overview',
   waiting,
 }: {
-  active?: 'overview' | 'inbox' | 'approvals' | 'settings';
+  active?:
+    | 'overview'
+    | 'inbox'
+    | 'approvals'
+    | 'settings'
+    | 'refunds'
+    | 'runs'
+    | 'tests';
   waiting?: number;
 }) {
   return (
@@ -64,13 +81,16 @@ export function Sidebar({
               Settings
             </Link>
           </li>
-          {future.map((item) => (
+          {pages.map((item) => (
             <li key={item.label}>
-              <span className="sidebar-link soon-item" aria-disabled="true">
+              <Link
+                href={item.href}
+                className={`sidebar-link${active === item.active ? ' active' : ''}`}
+                aria-current={active === item.active ? 'page' : undefined}
+              >
                 <Icon name={item.icon} />
                 <span>{item.label}</span>
-                <small>Soon</small>
-              </span>
+              </Link>
             </li>
           ))}
         </ul>

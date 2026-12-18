@@ -1,3 +1,7 @@
+import { refundListQuery, runListQuery } from '../../shared/admin-pages.js';
+import { refundList, runList, runDetail } from './admin-data.js';
+import { readEvaluations } from './evaluations.js';
+import { withoutEmailAddresses } from './privacy.js';
 import { withoutToolNames } from '../agent/escalation-reasons.js';
 import {
   staffDirectory,
@@ -342,6 +346,27 @@ export function createApp(
       }),
     );
     return c.json(await activity(limit));
+  });
+  app.get('/api/refunds', async (c) => {
+    const data = await refundList(query(c, refundListQuery));
+    return c.json(
+      c.get('user').role === 'viewer' ? withoutEmailAddresses(data) : data,
+    );
+  });
+  app.get('/api/agent-runs', async (c) => {
+    const data = await runList(query(c, runListQuery));
+    return c.json(
+      c.get('user').role === 'viewer' ? withoutEmailAddresses(data) : data,
+    );
+  });
+  app.get('/api/agent-runs/:id', async (c) => {
+    query(c, empty);
+    const { id } = validate(idParams, c.req.param());
+    return c.json(await runDetail(id, c.get('user').role));
+  });
+  app.get('/api/tests', async (c) => {
+    query(c, empty);
+    return c.json(withoutEmailAddresses(await readEvaluations()));
   });
   app.get('/api/complaints', async (c) => {
     return c.json(await complaintList(query(c, inboxQuery)));

@@ -26,6 +26,7 @@ COPY --from=build --chown=node:node /app/package.json ./package.json
 COPY --from=production-dependencies --chown=node:node /app/node_modules ./node_modules
 COPY --from=build --chown=node:node /app/dist ./dist
 COPY --chown=node:node drizzle ./dist/drizzle
+COPY --chown=node:node data/public-evaluations ./data/public-evaluations
 COPY --chown=node:node --chmod=755 docker/backend-entrypoint.sh /app/docker/backend-entrypoint.sh
 ENTRYPOINT ["/app/docker/backend-entrypoint.sh"]
 USER node
