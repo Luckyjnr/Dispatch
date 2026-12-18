@@ -1,3 +1,4 @@
+import { requestAccessHref } from '../content/contact';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Brand } from '../components/brand';
@@ -418,33 +419,26 @@ export default function LandingPage() {
               </a>
             </div>
           </div>
-          <section className="builder-section" aria-labelledby="builder-title">
+          <section className="access-section" aria-labelledby="access-title">
             <div>
-              <h2 id="builder-title" className="display">
-                Built by Noah Lucky
+              <h2 id="access-title" className="display">
+                Want Dispatch for your store?
               </h2>
               <p>
-                I build AI agents that are safe with money: real databases, real
-                payments, human approval.
+                We&apos;re onboarding a few early teams. Tell us about your
+                refunds and we&apos;ll set it up with you.
               </p>
             </div>
-            <nav aria-label="Find Noah Lucky">
-              <a href="https://noahlucky.com">
-                Website <Icon name="arrow" size={14} />
-              </a>
-              <a href="https://www.linkedin.com/in/noahlucky">
-                LinkedIn <Icon name="arrow" size={14} />
-              </a>
-              <a href="https://www.upwork.com/">
-                Upwork <Icon name="arrow" size={14} />
-              </a>
-              <span className="builder-soon">GitHub · link coming soon</span>
-            </nav>
+            <a href={requestAccessHref} className="button dark">
+              Request access <Icon name="arrow" size={14} />
+            </a>
           </section>
           <footer>
             <span className="footer-brand">
               <Brand />
-              <span>Built by Noah Lucky.</span>
+              <span className="footer-credit">
+                Built by <a href="https://noahlucky.com">Noah Lucky</a>.
+              </span>
             </span>
             <nav aria-label="Footer">
               <a href="#safety">Safety</a>

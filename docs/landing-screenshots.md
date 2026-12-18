@@ -24,7 +24,7 @@ the crops change. Each screenshot opens at its original size from the landing pa
 
 The production page was checked in Chrome at 375px and 1440px. Neither viewport
 had horizontal overflow or elements extending outside the page. All three
-screenshots loaded, headings stayed in order, and all 21 keyboard link targets
+screenshots loaded, headings stayed in order, and all 20 keyboard link targets
 had visible focus outlines. axe-core 4.14.0 reported zero violations and 42
 passing checks at each width. Its mobile-only manual contrast check for the
 rotated race note was reviewed: green `#1F7A34` on white is 5.4:1.
