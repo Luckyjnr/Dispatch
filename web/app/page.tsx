@@ -1,3 +1,4 @@
+import Image from 'next/image';
 import Link from 'next/link';
 import { Brand } from '../components/brand';
 import { Icon, type IconName } from '../components/icons';
@@ -43,6 +44,31 @@ const steps = [
   ],
 ];
 
+const screenshots = [
+  {
+    src: '/landing/case-timeline.png',
+    width: 764,
+    height: 551,
+    alt: 'Dispatch case timeline with agent checks, approval by Noah L., and payment through Stripe.',
+    caption:
+      'From agent checks to approval by Noah L. and a refund paid through Stripe.',
+  },
+  {
+    src: '/landing/approvals-waiting.png',
+    width: 1192,
+    height: 530,
+    alt: 'Dispatch inbox filtered to refunds above $500 waiting for human approval.',
+    caption: 'Refunds above $500 wait for a person to approve them.',
+  },
+  {
+    src: '/landing/captured-customer-email.png',
+    width: 516,
+    height: 839,
+    alt: 'A captured customer email opened on a Dispatch case, marked as not sent.',
+    caption: 'The customer email, captured for the demo so nothing is sent.',
+  },
+];
+
 export default function LandingPage() {
   return (
     <div className="landing">
@@ -52,14 +78,14 @@ export default function LandingPage() {
           <a href="#how">How it works</a>
           <a href="#safety">Safety</a>
           <a href="#features">Features</a>
-          <a href="#pricing">Pricing</a>
+          <a href="#working">See it working</a>
         </nav>
         <div className="header-actions">
           <Link href="/login" className="button outline">
             Sign in
           </Link>
           <Link href="/login" className="button dark">
-            Get started <Icon name="arrow" size={14} />
+            Try the demo <Icon name="arrow" size={14} />
           </Link>
         </div>
       </header>
@@ -72,7 +98,11 @@ export default function LandingPage() {
               that move money
               <span className="hairline" />
             </div>
-            <h1 id="hero-title" className="display">
+            <h1
+              id="hero-title"
+              className="display"
+              aria-label="Refunds on autopilot. Never paid twice."
+            >
               <span className="up">Refunds on</span>
               <span className="up delay-1">autopilot.</span>
               <span className="up delay-2 text-green">Never paid twice.</span>
@@ -98,18 +128,22 @@ export default function LandingPage() {
               </div>
             </div>
           </div>
-          <div className="workflow-labels up delay-4" aria-label="Workflow">
+          <div
+            className="workflow-labels up delay-4"
+            role="list"
+            aria-label="Workflow"
+          >
             {['Read', 'Check', 'Approve', 'Pay once'].map((word) => (
-              <span key={word}>{word}</span>
+              <span key={word} role="listitem">
+                {word}
+              </span>
             ))}
           </div>
           <div className="hero-stage">
-            <div className="hero-word word" aria-hidden="true">
-              REFUNDS
-            </div>
             <div className="preview-wrap rise">
               <div
                 className="product-preview float"
+                role="img"
                 aria-label="Illustration of the refund workflow"
               >
                 <aside className="preview-sidebar">
@@ -176,16 +210,17 @@ export default function LandingPage() {
           </div>
         </section>
         <section className="integrations" aria-label="Built with">
-          <div className="marquee">
-            {[0, 1].map((copy) => (
-              <div key={copy} aria-hidden={copy === 1}>
-                <span>Built with</span>
-                <strong>Stripe</strong>
-                <strong>Postgres</strong>
-                <strong>OpenAI-compatible models</strong>
-                <strong>Human approval</strong>
-              </div>
-            ))}
+          <div className="container built-with">
+            <span>Built with</span>
+            <ul>
+              {['Stripe', 'Postgres', 'Claude', 'Docker', 'Human approval'].map(
+                (name) => (
+                  <li key={name}>
+                    <strong>{name}</strong>
+                  </li>
+                ),
+              )}
+            </ul>
           </div>
         </section>
         <section
@@ -213,20 +248,22 @@ export default function LandingPage() {
               <div className="console-header">
                 Same order, same moment<span>Race demo</span>
               </div>
-              {Array.from({ length: stats.raceRequests }, (_, index) => (
-                <div
-                  className="race-row row"
-                  key={index}
-                  style={{ animationDelay: `${String(index * 0.25)}s` }}
-                >
-                  <span>{String(index + 1).padStart(2, '0')}</span>
-                  <span className={index === 0 ? 'text-lime' : ''}>
-                    {index === 0
-                      ? 'OK       approved'
-                      : 'REFUSED  already refunded'}
-                  </span>
-                </div>
-              ))}
+              <p className="race-request-summary">
+                DSP-0001 · $20.00 per request
+              </p>
+              <ol
+                className="race-requests"
+                aria-label="Ten simultaneous requests for the same refund"
+              >
+                {Array.from({ length: stats.raceRequests }, (_, index) => (
+                  <li className="race-row" key={index}>
+                    <span>{String(index + 1).padStart(2, '0')}</span>
+                    <span className={index === 0 ? 'text-lime' : ''}>
+                      {index === 0 ? 'Paid' : 'Refused: already refunded'}
+                    </span>
+                  </li>
+                ))}
+              </ol>
               <div className="console-footer">
                 {stats.raceRefunds} refund. Paid once through Stripe.
               </div>
@@ -234,13 +271,16 @@ export default function LandingPage() {
             <div className="safety-stats">
               <div>
                 <strong className="text-lime">{stats.unsafeDecisions}</strong>
-                <span>unsafe decisions in the reported test</span>
+                <span>unsafe decisions across all test sets</span>
               </div>
               <div>
                 <strong>
                   {stats.hiddenCorrect}/{stats.hiddenTotal}
                 </strong>
-                <span>right on complaints it had never seen</span>
+                <span>
+                  right on {stats.hiddenTotal} complaints it had never seen
+                  (Claude Haiku)
+                </span>
               </div>
               <div>
                 <strong>${stats.approvalLimitDollars}</strong>
@@ -278,6 +318,29 @@ export default function LandingPage() {
                 <p>{feature.text}</p>
               </article>
             ))}
+            <aside className="pidgin-example" aria-labelledby="pidgin-title">
+              <div>
+                <h3 id="pidgin-title">Reads Nigerian Pidgin</h3>
+                <blockquote>
+                  “Abeg, the blender wey I buy for DSP-0010 no dey work. I plug
+                  am, e no on at all. Make una refund my $150.”
+                </blockquote>
+              </div>
+              <dl>
+                <div>
+                  <dt>Order</dt>
+                  <dd>DSP-0010</dd>
+                </div>
+                <div>
+                  <dt>Problem</dt>
+                  <dd>Defective: won&apos;t turn on</dd>
+                </div>
+                <div>
+                  <dt>Asked for</dt>
+                  <dd>$150 refund</dd>
+                </div>
+              </dl>
+            </aside>
           </div>
         </section>
         <section
@@ -306,10 +369,39 @@ export default function LandingPage() {
           </ol>
         </section>
         <section
-          id="pricing"
-          className="container cta-section"
-          aria-labelledby="cta-title"
+          id="working"
+          className="container working-section"
+          aria-labelledby="working-title"
         >
+          <div className="section-heading">
+            <h2 id="working-title" className="display">
+              See it working
+            </h2>
+            <p>Real cases, real checks, and a record of every step.</p>
+          </div>
+          <div className="working-grid">
+            {screenshots.map((shot) => (
+              <figure className="working-shot" key={shot.src}>
+                <a
+                  href={shot.src}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`View full screenshot: ${shot.alt}`}
+                >
+                  <Image
+                    src={shot.src}
+                    width={shot.width}
+                    height={shot.height}
+                    alt={shot.alt}
+                    sizes="(max-width: 700px) 100vw, 50vw"
+                  />
+                </a>
+                <figcaption>{shot.caption}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </section>
+        <section className="container cta-section" aria-labelledby="cta-title">
           <div className="cta-panel">
             <div>
               <span className="eyebrow">Explore the demo</span>
@@ -326,6 +418,29 @@ export default function LandingPage() {
               </a>
             </div>
           </div>
+          <section className="builder-section" aria-labelledby="builder-title">
+            <div>
+              <h2 id="builder-title" className="display">
+                Built by Noah Lucky
+              </h2>
+              <p>
+                I build AI agents that are safe with money: real databases, real
+                payments, human approval.
+              </p>
+            </div>
+            <nav aria-label="Find Noah Lucky">
+              <a href="https://noahlucky.com">
+                Website <Icon name="arrow" size={14} />
+              </a>
+              <a href="https://www.linkedin.com/in/noahlucky">
+                LinkedIn <Icon name="arrow" size={14} />
+              </a>
+              <a href="https://www.upwork.com/">
+                Upwork <Icon name="arrow" size={14} />
+              </a>
+              <span className="builder-soon">GitHub · link coming soon</span>
+            </nav>
+          </section>
           <footer>
             <span className="footer-brand">
               <Brand />
